@@ -267,9 +267,9 @@ def temp_dir():
         return Lenient()
 
 
-def site_text(ws):
+def site_text(ws, folder="site"):
     """Every page and data.js of a built site, as one string."""
-    s = ws / "site"
+    s = ws / folder
     return "\n".join(p.read_text(encoding="utf-8") for p in sorted(s.glob("*.html"))) + (s / "assets" / "data.js").read_text(encoding="utf-8")
 
 
@@ -510,12 +510,125 @@ def build_checks(tmp, base):
     ev_user[0]["quote"] = "共有では伏せる引用"
     dump(evil / "evidence" / "S-USER.yaml", ev_user)
     code, out = run(BUILD, evil, "--date", "2026-01-01", "--share")
-    text = site_text(evil)
+    text = site_text(evil, "site-share")
     leaked = [s for s in secrets if s in text]
     report("--share leaves only the IDs of restricted sources", code == 0 and not leaked and "EV-001-0001" in text
            and "共有では伏せる引用" not in text and "共有用" in text, out + f"\nleaked: {leaked[:3]}")
     code, out = run(BUILD, evil, "--share", "--link-sources")
     report("--share with --link-sources is refused", code == 2 and "同時に使えない" in out, out)
+
+    source_link_checks(tmp, base)
+    share_checks(tmp, base)
+    swap_checks(tmp, base)
+    tools_copy_checks(tmp, base)
+
+
+def share_checks(tmp, base):
+    """--share: a restricted source and its evidence show their ID and nothing else, in every file."""
+    w = tmp / "share"
+    shutil.copytree(base, w, ignore=shutil.ignore_patterns("site", "site-share"))
+    src = ld(w / "sources" / "index.yaml")
+    src[0]["sensitivity"] = "restricted"   # S-001
+    src[3]["sensitivity"] = "restricted"   # S-004 (skipped, with a skip_reason)
+    src[3]["skip_reason"] = "秘匿の転記理由ZZ"
+    dump(w / "sources" / "index.yaml", src)
+    ev = ld(w / "evidence" / "S-001.yaml")
+    ev[0]["quote"] = "秘匿の引用QQ"
+    ev[0]["locator"] = "秘匿の場所LL"
+    dump(w / "evidence" / "S-001.yaml", ev)
+    code, out = run(BUILD, w, "--date", "2026-01-01")
+    h_internal = tree_hash(w / "site")
+    code2, out2 = run(BUILD, w, "--date", "2026-01-01", "--share")
+    share = w / "site-share"
+    texts = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in sorted(share.rglob("*")) if p.is_file())
+    sentinels = [src[0]["path"], src[0]["summary"], src[3]["path"], src[3]["summary"], "秘匿の転記理由ZZ", ev[0]["statement"],
+                 "秘匿の引用QQ", "秘匿の場所LL"]
+    leaked = [x for x in sentinels if x in texts]
+    report("--share writes only site-share/ and no restricted metadata appears in any file of it",
+           code == 0 and code2 == 0 and not leaked and h_internal == tree_hash(w / "site"), out + out2 + f"\nleaked: {leaked}")
+    report("--share output has no _lint files, and the build still prints the lint count",
+           not list(share.glob("_lint*")) and "lint hits" in out2 and "_lint" not in out2, out2)
+    report("the internal site keeps its lint files and its restricted-source details",
+           (w / "site" / "_lint.txt").is_file() and "秘匿の転記理由ZZ" in (w / "site" / "sources.html").read_text(encoding="utf-8"))
+    srow = re.search(r'<tr[^>]*>(?:(?!</tr>).)*id="S-001"(?:(?!</tr>).)*</tr>', (share / "sources.html").read_text(encoding="utf-8"), re.S)
+    report("a restricted source row holds nothing but its ID in --share",
+           bool(srow) and set(re.sub(r"<[^>]+>", "|", srow.group(0)).replace("\n", "").split("|")) - {"", "S-001", "（非公開）", "―"} == set(), srow and srow.group(0))
+    warn = re.search(r"WARN .*", out2)
+    rs = {r["id"] for r in ev}   # evidence of S-001 (S-004 has none)
+    listed = re.findall(r"\b[A-Z]{1,4}-\d{2,3}(?:-S\d+)?\b", warn.group(0)) if warn else []
+
+    def find(o, iid):
+        if isinstance(o, dict):
+            if o.get("id") == iid:
+                return o
+            o = list(o.values())
+        for v in (o if isinstance(o, list) else []):
+            r = find(v, iid)
+            if r:
+                return r
+    found = None
+    for n in ("overview", "glossary", "concepts", "domain", "flows", "functions", "ontology", "cq"):
+        found = found or (listed and find(ld(w / "model" / f"{n}.yaml"), listed[0]))
+    cited = set((found or {}).get("refs", [])) | set((found or {}).get("as_is_refs", []))
+    report("--share warns about model items that rest only on restricted sources",
+           bool(listed) and bool(cited) and cited <= rs, out2 + f"\nlisted {listed[:3]} cited {cited}")
+    code, out = run(BUILD, w, "--date", "2026-01-01")
+    report("an internal build after --share leaves site-share/ alone",
+           code == 0 and (w / "site-share" / "index.html").is_file() and not (w / "site-share.new").exists(), out)
+
+
+def swap_checks(tmp, base):
+    """If the swap of site.new/ into site/ fails half way, the previous site is put back."""
+    w = tmp / "swap"
+    shutil.copytree(base, w, ignore=shutil.ignore_patterns("site", "site-share"))
+    code, out = run(BUILD, w, "--date", "2026-01-01")
+    h = tree_hash(w / "site")
+    harness = tmp / "swap_harness.py"
+    harness.write_text(
+        "import pathlib, runpy, sys\n"
+        "orig, n = pathlib.Path.rename, [0]\n"
+        "def rename(self, target):\n"
+        "    n[0] += 1\n"
+        "    if n[0] == 2:\n"
+        "        raise OSError('simulated failure')\n"
+        "    return orig(self, target)\n"
+        "pathlib.Path.rename = rename\n"
+        "sys.argv = [sys.argv[1]] + sys.argv[2:]\n"
+        f"runpy.run_path({str(BUILD)!r}, run_name='__main__')\n", encoding="utf-8")
+    code2, out2 = run(harness, BUILD, w, "--date", "2026-01-02")
+    report("a failed swap exits 1, restores the previous site and says where the new output is",
+           code == 0 and code2 == 1 and tree_hash(w / "site") == h and (w / "site.new").is_dir() and "site.new" in out2
+           and not (w / "site.old").exists(), out2)
+
+
+def tools_copy_checks(tmp, base):
+    """How users run it: build.py copied into sumidashi/tools/ with validate.py, diagrams.py and assets/."""
+    ws = tmp / "tools-copy" / "sumidashi"
+    shutil.copytree(base, ws, ignore=shutil.ignore_patterns("site", "site-share"))
+    tools = ws / "tools"
+    tools.mkdir()
+    for f in (BUILD, VALIDATE, BUILD.parent / "diagrams.py"):
+        shutil.copyfile(f, tools / f.name)
+    shutil.copytree(BUILD.parent.parent / "assets", tools / "assets")
+    code, out = run(tools / "build.py", ws, "--date", "2026-01-01", cwd=tmp)
+    code_ref, out_ref = run(BUILD, base, "--date", "2026-01-01")
+    report("build.py runs from a copied sumidashi/tools/ folder and gives the same site",
+           code == 0 and tree_hash(ws / "site") == tree_hash(base / "site"), out)
+
+
+def source_link_checks(tmp, base):
+    """--link-sources: a source that is itself an .html file is a source link, not a generated page."""
+    proj = tmp / "proj-html"
+    ws = make_project(base, proj)
+    src = ld(ws / "sources" / "index.yaml")
+    src[0]["path"] = "docs/spec.html"
+    dump(ws / "sources" / "index.yaml", src)
+    (proj / "docs" / "spec.html").write_text("<p>spec</p>\n", encoding="utf-8")
+    code, out = run(BUILD, ws, "--date", "2026-01-01", "--link-sources", cwd=tmp)
+    report("--link-sources accepts an existing .html source", code == 0 and "link problems 0" in out, out)
+    (proj / "docs" / "spec.html").unlink()
+    code, out = run(BUILD, ws, "--date", "2026-01-01", "--link-sources", cwd=tmp)
+    report("--link-sources reports a missing .html source", code == 1 and "資料ファイルがない: ../../docs/spec.html" in out, out)
 
 
 def main():

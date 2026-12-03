@@ -49,7 +49,7 @@
 
 図は拡大縮小（ボタン、マウスホイール、ピンチ）、移動、全画面表示、SVG での保存ができます。ページはライトとダークのテーマに対応し、印刷もできます。
 
-ビルドは先にモデルを検証し、エラーのあるモデルからは作りません。前のサイトを置き換えるのは、リンクの検査を通ったときだけです。チームの外に渡すときは `--share` を付けてビルドします。引用を載せず、`restricted` の資料（とそこから派生した資料）は ID だけを示します。
+ビルドは先にモデルを検証し、エラーのあるモデルからは作りません。前のサイトを置き換えるのは、リンクの検査を通ったときだけです。チームの外に渡すときは `--share` を付けてビルドします。出力は `sumidashi/site-share/` で、手元用の `site/` は上書きしません。引用を載せず、`restricted` の資料（とそこから派生した資料）は、資料と根拠の画面と検索で ID だけを示します。モデルにチームが書いた文章は伏せないので、制限付き資料だけを根拠にする項目をビルドが一覧にします。共有する前に書き方を確かめてください。lint のファイルは出力しません。
 
 ## 必要なもの
 
@@ -82,7 +82,7 @@ cp -r sumidashi-intake sumidashi-modeling sumidashi-docs <project>/.claude/skill
 python sumidashi/tools/check_intake.py sumidashi --final
 python sumidashi/tools/validate.py sumidashi --stage 7
 python sumidashi/tools/build.py sumidashi            # 検証してから sumidashi/site/ に書き出す
-python sumidashi/tools/build.py sumidashi --share    # チームの外に渡す版
+python sumidashi/tools/build.py sumidashi --share    # sumidashi/site-share/ に書き出す。チームの外に渡す版
 ```
 
 作られる文書は日本語です。スキル自体の手順書は英語で書いています。

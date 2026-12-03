@@ -13,8 +13,10 @@ Usage: python build.py [SUMIDASHI_DIR] [--stage N] [--date YYYY-MM-DD] [--redact
   written to site.new/ and replaces site/ only after the link check passes; on failure site/ is
   left as it was and the failed output stays in site.new/ for a look.
 - Exit code 1 on validation errors, broken links, duplicate ids or (with --link-sources) missing source files.
-- --share: for a site that leaves the team. Withholds every quote and, for restricted sources and
-  the sources derived from them, everything but their IDs.
+- --share: for a site that leaves the team. Written to site-share/ (never over site/). Withholds
+  every quote and, for restricted sources and the sources derived from them, everything but their
+  IDs (sources and evidence views, search); no _lint files. Model text is not scrubbed: the build
+  warns which items rest only on restricted sources.
 - Deterministic: the same YAML and the same --date give byte-identical output.
 Requires PyYAML only. diagrams.py must sit next to this file.
 """
@@ -144,6 +146,12 @@ def as_list(v):
     return [] if v is None else (v if isinstance(v, list) else [v])
 
 
+def write_text(path, text):
+    """Path.write_text(newline=) needs Python 3.10; this works on 3.9 and always writes LF."""
+    with path.open("w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+
+
 def esc(v):
     return html.escape("" if v is None else str(v), quote=True)
 
@@ -163,9 +171,10 @@ def pct(a, b):
 class Site:
     def __init__(self, root: Path, args):
         self.root, self.args = root, args
-        self.final = root / "site"       # replaced only after the link check passes
-        self.out = root / "site.new"     # where this build writes
         self.share = bool(getattr(args, "share", False))
+        # a --share build has its own folder, so the internal and the shared site never overwrite each other
+        self.final = root / ("site-share" if self.share else "site")   # replaced only after the link check passes
+        self.out = root / (self.final.name + ".new")                    # where this build writes
         self.redact = bool(args.redact_quotes) or self.share
         self.stage = 7
         self.report = {}
@@ -618,7 +627,7 @@ class Site:
         if PAGE_STAGE.get(fname, 0) > self.stage:
             body = (f'<p class="notice">この資料はまだ作っていない。いまの設計は{esc(STAGE_NAME.get(self.stage, ""))}'
                     f'（ステージ{self.stage}）まで進んでいる。</p>') + body
-        (self.out / fname).write_text(self.page(fname, body), encoding="utf-8", newline="\n")
+        write_text(self.out / fname, self.page(fname, body))
 
     # ================================================================ model -> diagram input
     def lane_kind(self, ln):
@@ -1486,11 +1495,12 @@ class Site:
 
     def p_sources(self):
         B = []
-        all_ev = [r for rs in self.evidence.values() for r in rs]
-        kc = Counter(s.get("kind") for s in self.sources)
+        all_ev = [r for rs in self.evidence.values() for r in rs if not self.secret(r.get("id"))]
+        shown_src = [s for s in self.sources if not self.secret(s.get("id"))]
+        kc = Counter(s.get("kind") for s in shown_src)
         tc = Counter(r.get("tense") for r in all_ev)
         ec = Counter(r.get("kind") for r in all_ev)
-        B.append(self.kpis([(len(self.sources), "資料", f'抽出済み {sum(1 for s in self.sources if s.get("status") == "extracted")}', "#inventory"),
+        B.append(self.kpis([(len(self.sources), "資料", f'抽出済み {sum(1 for s in shown_src if s.get("status") == "extracted")}', "#inventory"),
                             (len(all_ev), "根拠の記録", f'推定 {sum(1 for r in all_ev if r.get("confidence") == "inferred")}', "#evidence")]))
         bars = '<div class="panels3">'
         for title, counter, labels in (("資料の種類", kc, L["skind"]), ("記録の時制", tc, L["tense"]), ("記録の種類", ec, L["evkind"])):
@@ -1499,23 +1509,27 @@ class Site:
                 f'<li><span class="hb-l">{esc(labels.get(k, k))}</span><span class="hb"><span style="width:{v * 100 / mx:.0f}%"></span></span><b>{v}</b></li>'
                 for k, v in sorted(counter.items(), key=lambda x: (-x[1], str(x[0])))) + "</ul></div>"
         B.append(bars + "</div>")
+        head = ["ID", "パス", "種類", "時制", "権威", "日付", "概要", "状態", "記録"]
         rows = []
         for s in self.sources:
             secret = self.secret(s.get("id"))
-            path = "（非公開）" if secret else esc(s.get("path"))
+            path = esc(s.get("path"))
             href = self.source_href(s)
             if href:
                 path = f'<a href="{esc(href)}">{path}</a>'
             rel_txt = "".join(f'<div class="muted small">{lbl} {self.ref(s[k], False)}</div>'
                               for k, lbl in (("derived_from", "派生元"), ("version_of", "版違い"), ("superseded_by", "新版")) if s.get(k))
             n = len(self.evidence.get(s.get("id"), []))
-            rows.append([f'<span class="cid" id="{esc(s.get("id"))}">{esc(s.get("id"))}</span>', path + rel_txt, self.tag("skind", s.get("kind")),
-                         self.tag("tense", s.get("tense")), esc(s.get("authority")), esc(s.get("dated") or "―"),
-                         "（非公開）" if secret else esc(s.get("summary")),
-                         esc({"extracted": "抽出済み", "skipped": "対象外", "pending": "未抽出"}.get(s.get("status"), s.get("status")))
-                         + (f'<div class="muted small">{esc(s.get("skip_reason"))}</div>' if s.get("skip_reason") else ""),
-                         f'<a href="#ev-{esc(s.get("id"))}">{n}</a>' if n else "0"])
-        B.append(self.section("inventory", "資料一覧", self.table(["ID", "パス", "種類", "時制", "権威", "日付", "概要", "状態", "記録"], rows)
+            cells = dict(zip(head, [
+                f'<span class="cid" id="{esc(s.get("id"))}">{esc(s.get("id"))}</span>', path + rel_txt, self.tag("skind", s.get("kind")),
+                self.tag("tense", s.get("tense")), esc(s.get("authority")), esc(s.get("dated") or "―"), esc(s.get("summary")),
+                esc({"extracted": "抽出済み", "skipped": "対象外", "pending": "未抽出"}.get(s.get("status"), s.get("status")))
+                + (f'<div class="muted small">{esc(s.get("skip_reason"))}</div>' if s.get("skip_reason") else ""),
+                f'<a href="#ev-{esc(s.get("id"))}">{n}</a>' if n else "0"]))
+            if secret:   # one allow-list: a restricted source in a --share build shows its ID and nothing else
+                cells = {k: (v if k == "ID" else "（非公開）" if k == "パス" else "―") for k, v in cells.items()}
+            rows.append([cells[k] for k in head])
+        B.append(self.section("inventory", "資料一覧", self.table(head, rows)
                               + '<p class="muted small">資料と記録の YAML は sumidashi/sources/ と sumidashi/evidence/ にある。</p>'))
         parts = ['<div class="toolbar"><input type="search" class="filter" data-filter-target="#evidence-all" placeholder="根拠の記録を絞り込む" aria-label="根拠の記録を絞り込む"></div><div id="evidence-all">']
         for s in self.sources:
@@ -1526,15 +1540,19 @@ class Site:
             hide = self.redact or sid in self.restricted
             secret = self.secret(sid)
             rows = []
+            ehead = ["ID", "種類", "内容", "場所", "時制", "確度", "使われている設計項目"]
             for r in recs:
                 q = "（非公開）" if hide and r.get("quote") else (f'<q>{esc(r.get("quote"))}</q>' if r.get("quote") else "")
-                text = "（非公開）" if secret else esc(r.get("statement")) + (f'<div class="muted small">{q}</div>' if q else "")
-                rows.append([f'<span id="{esc(r.get("id"))}" class="cid">{esc(r.get("id"))}</span>', esc(L["evkind"].get(r.get("kind"), r.get("kind"))),
-                             text, "―" if secret else esc(r.get("locator")),
-                             self.tag("tense", r.get("tense")), esc(L["basis"].get(r.get("confidence"), r.get("confidence"))),
-                             self.refs(sorted(self.back.get(r.get("id"), ())), False, empty="―")])
+                cells = dict(zip(ehead, [
+                    f'<span id="{esc(r.get("id"))}" class="cid">{esc(r.get("id"))}</span>', esc(L["evkind"].get(r.get("kind"), r.get("kind"))),
+                    esc(r.get("statement")) + (f'<div class="muted small">{q}</div>' if q else ""), esc(r.get("locator")),
+                    self.tag("tense", r.get("tense")), esc(L["basis"].get(r.get("confidence"), r.get("confidence"))),
+                    self.refs(sorted(self.back.get(r.get("id"), ())), False, empty="―")]))
+                if secret:   # same allow-list as the inventory: ID only
+                    cells = {k: (v if k == "ID" else "（非公開）" if k == "内容" else "―") for k, v in cells.items()}
+                rows.append([cells[k] for k in ehead])
             parts.append(f'<div class="ev-src" id="ev-{esc(sid)}"><h3>{self.ref(sid, False)} {"（非公開）" if secret else esc(s.get("path"))}</h3>'
-                         + self.table(["ID", "種類", "内容", "場所", "時制", "確度", "使われている設計項目"], rows, "evidence") + "</div>")
+                         + self.table(ehead, rows, "evidence") + "</div>")
         parts.append("</div>")
         B.append(self.section("evidence", "根拠の記録", "".join(parts)))
         self.write("sources.html", "".join(B))
@@ -1565,7 +1583,7 @@ class Site:
         data = {"docs": docs, "dgcss": D.DIAGRAM_CSS}
         js = "window.SUMIDASHI = " + json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + ";\n"
         js = js.replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
-        (self.out / "assets" / "data.js").write_text(js, encoding="utf-8", newline="\n")
+        write_text(self.out / "assets" / "data.js", js)
 
     def exports(self):
         ex = self.out / "exports"
@@ -1584,7 +1602,26 @@ class Site:
         # UTF-8 with BOM so that Excel opens Japanese correctly.
         (ex / "functions.csv").write_bytes(("\ufeff" + buf.getvalue()).encode("utf-8"))
         onto = {"object_types": self.ots, "link_types": self.lts, "action_types": self.ats}
-        (ex / "ontology.json").write_text(json.dumps(onto, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+        write_text(ex / "ontology.json", json.dumps(onto, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+
+    def restricted_only(self):
+        """Design items (and questions) whose cited evidence comes only from restricted sources."""
+        out = []
+        for iid, (kind, it) in self.items.items():
+            if kind in ("source", "evidence"):
+                continue
+            ev = [e for k in ("refs", "as_is_refs", "evidence", "answer_evidence") for e in as_list(it.get(k))
+                  if isinstance(e, str) and self.items.get(e, ("",))[0] == "evidence"]
+            if ev and all(self.source_of(e) in self.restricted for e in ev):
+                out.append(iid)
+        return sorted(out)
+
+    def warn_restricted_text(self):
+        """Model text is not scrubbed; tell the user which items to read before the site leaves the team."""
+        ids = self.restricted_only()
+        if ids:
+            more = f" ほか{len(ids) - 12}件" if len(ids) > 12 else ""
+            print(f"WARN  制限付き資料だけを根拠にする項目 {len(ids)}件: {' '.join(ids[:12])}{more}。説明文は伏せていない。共有する前に書き方を確かめる")
 
     # ================================================================ lint
     def collect_model_texts(self):
@@ -1626,14 +1663,16 @@ class Site:
                 hits.append(f"{where}: [文体の混在（である調の指定）] {text[:40]}…")
             if self.style == "desumasu" and re.search(r"(である|だ)。", text):
                 hits.append(f"{where}: [文体の混在（です・ます調の指定）] {text[:40]}…")
-        (self.out / "_lint.txt").write_text(f"# sumidashi lint ({len(hits)} hits). Triage each hit: rewrite the sentence, or note why the rule misfires.\n"
-                                            + "\n".join(hits) + "\n", encoding="utf-8", newline="\n")
-        (self.out / "_lint_text.md").write_text("\n\n".join(f"<!-- {w} -->\n{t}" for w, t in texts) + "\n", encoding="utf-8", newline="\n")
+        if not self.share:   # both files hold the model's full text: never in a build that leaves the team
+            write_text(self.out / "_lint.txt", f"# sumidashi lint ({len(hits)} hits). Triage each hit: rewrite the sentence, or note why the rule misfires.\n"
+                       + "\n".join(hits) + "\n")
+            write_text(self.out / "_lint_text.md", "\n\n".join(f"<!-- {w} -->\n{t}" for w, t in texts) + "\n")
         return len(hits)
 
     # ================================================================ link check
     def link_check(self):
         anchors, problems = {}, []
+        page_names = {f for f, _ in PAGES}   # a href to one of these is a generated page; any other is a source link
         for f, _ in PAGES:
             s = (self.out / f).read_text(encoding="utf-8")
             ids = re.findall(r'\sid="([^"]+)"', s)
@@ -1649,7 +1688,7 @@ class Site:
                 page, _, frag = href.partition("#")
                 page = page or f
                 if page not in anchors:
-                    if self.args.link_sources and not page.endswith(".html"):
+                    if self.args.link_sources and page not in page_names:
                         # a link to a source file or folder, written for the final site/ folder
                         if not os.path.exists(os.path.normpath(os.path.join(self.final.resolve(), page))):
                             problems.append(f"{f}: 資料ファイルがない: {href}")
@@ -1701,31 +1740,41 @@ class Site:
         (self.out / "assets").mkdir(parents=True)
         for name in ("site.css", "site.js"):
             shutil.copyfile(assets / name, self.out / "assets" / name)
-        (self.out / "assets" / "diagrams.css").write_text(D.DIAGRAM_CSS.lstrip(), encoding="utf-8", newline="\n")
+        write_text(self.out / "assets" / "diagrams.css", D.DIAGRAM_CSS.lstrip())
         for fn in (self.p_index, self.p_actors, self.p_changes, self.p_glossary, self.p_data_model, self.p_domain,
                    self.p_flows, self.p_functions, self.p_ontology, self.p_traceability, self.p_issues, self.p_sources):
             fn()
         self.data_js()
         self.exports()
         n_lint = self.run_lint()
+        name = self.final.name
+        if self.share:
+            self.warn_restricted_text()
         problems = self.link_check()
         for p in problems:
             print(f"LINK  {p}")
         if problems:
-            print(f"link problems {len(problems)}: site/ は前回のまま。今回の出力は {self.out} にある")
+            print(f"link problems {len(problems)}: {name}/ は前回のまま。今回の出力は {self.out} にある")
             return 1
         try:   # swap in the checked output
-            old = self.root / "site.old"
+            old = self.root / (name + ".old")
             if old.exists():
                 shutil.rmtree(old)
-            if self.final.exists():
+            moved = self.final.exists()
+            if moved:
                 self.final.rename(old)
-            self.out.rename(self.final)
+            try:
+                self.out.rename(self.final)
+            except OSError:
+                if moved:   # put the previous site back where it was
+                    old.rename(self.final)
+                raise
             shutil.rmtree(old, ignore_errors=True)
         except OSError as e:
-            print(f"site/ を置き換えられない（{e}）。開いているプログラムを閉じて再実行する。今回の出力は {self.out} にある")
+            print(f"{name}/ を置き換えられない（{e}）。前回の {name}/ はそのまま。開いているプログラムを閉じて再実行する。今回の出力は {self.out} にある")
             return 1
-        print(f"built {self.final} ({len(PAGES)} pages, stage {self.stage}); lint hits {n_lint} -> site/_lint.txt; link problems 0")
+        print(f"built {self.final} ({len(PAGES)} pages, stage {self.stage}); lint hits {n_lint}"
+              + ("" if self.share else " -> site/_lint.txt") + "; link problems 0")
         return 0
 
 
@@ -1735,7 +1784,7 @@ def main():
     ap.add_argument("--stage", type=int, choices=range(1, 8), help="validate and build up to this stage (default: the last stage whose files exist)")
     ap.add_argument("--date", help="date shown in the header (YYYY-MM-DD)")
     ap.add_argument("--redact-quotes", action="store_true", help="leave evidence quotes out of the HTML")
-    ap.add_argument("--share", action="store_true", help="for a site that leaves the team: no quotes, restricted sources by ID only")
+    ap.add_argument("--share", action="store_true", help="for a site that leaves the team: written to site-share/, no quotes, restricted sources by ID only")
     ap.add_argument("--link-sources", action="store_true", help="link source paths to the raw files (relative to the project root)")
     for stream in (sys.stdout, sys.stderr):
         try:
