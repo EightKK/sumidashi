@@ -163,7 +163,7 @@ When the user answers: add an `S-USER` evidence record, then set `status: answer
 
 ### 7. Check, summary and gate
 
-Run `python sumidashi/tools/check_intake.py sumidashi --final` and fix every error. It checks types, IDs, required fields, enums, that each `extracted` source has at least one evidence record, that answered questions cite `S-USER`, and flags likely secrets and personal data. When it passes, run it once more with `--record`: that stores a fingerprint of every extracted source's files in `sources/_fingerprints.yaml`, and from then on every run warns about source files that changed or disappeared since they were read.
+Run `python sumidashi/tools/check_intake.py sumidashi --final` and fix every error. It checks types, keys written twice, IDs, required fields, enums, that each `extracted` source has at least one evidence record, that answered questions cite `S-USER`, and flags likely secrets and personal data. `validate.py` (sumidashi-modeling) repeats the value checks of sources and evidence records, so evidence this check rejects also stops the model and the site build. When it passes, run it once more with `--record`: that stores a fingerprint of every extracted source's files in `sources/_fingerprints.yaml`, and from then on every run warns about source files that changed or disappeared since they were read.
 
 Write `intake-summary.md` in Japanese, short enough to read in five minutes: what was read (counts by kind), what the system appears to be for, main pains and goals, candidate lists (names only), the blocking questions, and what was skipped and why. Use tables and lists; no ASCII-art diagrams.
 

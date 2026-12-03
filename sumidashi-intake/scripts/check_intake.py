@@ -24,6 +24,7 @@ except ImportError:  # pragma: no cover
 VERSION = "1.1.0"
 SRC_RE = re.compile(r"^S-(\d{3,}|USER)$")
 EV_RE = re.compile(r"^EV-(\d{3,}|USER)-\d{4,}$")
+# validate.py (sumidashi-modeling) checks sources and evidence against the same sets: keep them identical.
 SRC_KIND = {"document", "spreadsheet", "slide", "code", "schema", "data", "requirement",
             "notes", "image", "diagram", "other"}
 TENSE = {"as-is", "to-be", "mixed", "unknown"}
@@ -49,6 +50,34 @@ def as_list(v):
     return [] if v is None else (v if isinstance(v, list) else [v])
 
 
+class UniqueKeyLoader(yaml.SafeLoader):
+    """yaml.safe_load that also notes every key written twice in one mapping, where safe_load
+    silently keeps the last value. Mirrors the class in validate.py: this script also runs on its own."""
+
+    def __init__(self, stream):
+        super().__init__(stream)
+        self.duplicates = []   # (key, line) of each repeated key
+
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for key_node, _ in node.value:
+            if isinstance(key_node, yaml.ScalarNode) and key_node.tag != "tag:yaml.org,2002:merge":
+                key = self.construct_object(key_node)
+                if key in seen:
+                    self.duplicates.append((key, key_node.start_mark.line + 1))
+                seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+def load_unique(fh):
+    """Parse one YAML document: (data, [(key, line) of the keys written twice])."""
+    loader = UniqueKeyLoader(fh)
+    try:
+        return loader.get_single_data(), loader.duplicates
+    finally:
+        loader.dispose()
+
+
 def short(v, n=40):
     s = str(v)
     return s if len(s) <= n else s[:n] + "…"
@@ -58,7 +87,8 @@ def project_root(root: Path):
     """Where source paths start: profile.yaml's source_root (relative to the workspace) when the
     workspace sits outside the project that holds the materials, else the folder that holds sumidashi/."""
     try:
-        prof = yaml.safe_load((root / "profile.yaml").read_text(encoding="utf-8")) or {}
+        with (root / "profile.yaml").open(encoding="utf-8") as fh:
+            prof = load_unique(fh)[0] or {}   # profile.yaml itself is checked by validate.py
     except (OSError, yaml.YAMLError):
         prof = {}
     sr = prof.get("source_root") if isinstance(prof, dict) else None
@@ -121,10 +151,13 @@ def main():
     def load(p, label):
         try:
             with p.open(encoding="utf-8") as fh:
-                return yaml.safe_load(fh)
+                data, dups = load_unique(fh)
         except (yaml.YAMLError, OSError) as e:
             err(label, None, f"読めない: {str(e).splitlines()[0]}")
             return None
+        for key, line in dups:
+            err(label, None, f"キー「{short(key)}」が重複している（{line} 行目）")
+        return data
 
     def records(data, label, strs, lists=()):
         """The mapping elements of a list file, with fields of the wrong type reported and dropped."""
