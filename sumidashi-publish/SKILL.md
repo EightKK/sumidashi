@@ -1,6 +1,6 @@
 ---
 name: sumidashi-publish
-description: Publishes the design model in `sumidashi/model/` as a readable, searchable, cross-linked static HTML site in natural professional Japanese, after polishing every Japanese value so it does not read like translated or machine-written prose. Use after sumidashi-modeling, or when the user asks to turn the design model into browsable HTML design documents (システム概要, 概念データモデル, ドメインモデル, 業務フロー, 機能一覧, 用語集, オントロジー). Also use, in text-only mode, when the user asks to make the Japanese of design documents more natural, even without a sumidashi workspace.
+description: Renders the design model in `sumidashi/model/` into a readable, searchable, cross-linked static HTML site in natural professional Japanese, written to `sumidashi/site/` (it builds files; it does not deploy or host them), after polishing every Japanese value so it does not read like translated or machine-written prose. Use after sumidashi-modeling, or when the user asks to turn the design model into browsable HTML design documents (システム概要, 概念データモデル, ドメインモデル, 業務フロー, 機能一覧, 用語集, オントロジー). Also use, in text-only mode, when the user asks to make the Japanese of design documents more natural, even without a sumidashi workspace.
 ---
 
 # Sumidashi Publish
