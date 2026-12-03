@@ -90,11 +90,32 @@ def no_exit_loop(fl):
 
 def write(name, text):
     def apply(m):
-        (m / name).write_text(text, encoding="utf-8")
+        p = m / name if (m / name).exists() else m.parent / name   # like m_file: model/, else the workspace
+        p.write_text(text, encoding="utf-8")
     return apply
 
 
 MUTATIONS = [
+    # the build renders what the validator loaded: booleans, duplicate keys, the optional files, evidence values
+    ("boolean written as a string", "R-001: relationships.optional.from: 「false」は true か false で書く",
+     m_file("concepts.yaml", lambda d: d["relationships"][0]["optional"].update({"from": "false"}))),
+    ("key written twice", "profile.yaml: -: キー「style」が重複している（3 行目）",
+     write("profile.yaml", "system_name: 生産指示システム\nstyle: dearu\nstyle: desumasu\n")),
+    ("narrative written as a list", "model/narrative.yaml: -: ファイル全体: マッピング", write("narrative.yaml", "- just a list\n")),
+    ("narrative pages written as text", "model/narrative.yaml: -: pages: マッピング", write("narrative.yaml", "pages: ok\n")),
+    ("profile written as a list", "profile.yaml: -: ファイル全体: マッピング", write("profile.yaml", "- x\n")),
+    ("profile style written as a list", "profile.yaml: -: style: 「[1]」は文字列で書く", m_file("profile.yaml", lambda d: d.update(style=[1]))),
+    ("profile style outside its enum", "style: 「keigo」は dearu | desumasu", m_file("profile.yaml", lambda d: d.update(style="keigo"))),
+    ("evidence confidence outside its enum", "EV-001-0001: confidence: 「maybe」は grounded | inferred",
+     m_file("evidence/S-001.yaml", lambda d: d[0].update(confidence="maybe"))),
+    ("evidence kind outside its enum", "EV-001-0001: kind: 「rumour」は", m_file("evidence/S-001.yaml", lambda d: d[0].update(kind="rumour"))),
+    ("evidence tense outside its enum", "EV-001-0001: tense: 「someday」は", m_file("evidence/S-001.yaml", lambda d: d[0].update(tense="someday"))),
+    ("misspelled tense of evidence cited as current", "EV-001-0003: tense: 「tobe」は", both(
+        m_file("evidence/S-001.yaml", lambda d: d[2].update(tense="tobe")),
+        m_flow("BF-01-S03", lambda s: s.update(as_is_refs=["EV-001-0003"])))),
+    ("evidence without locator", "EV-002-0001: 必須項目 locator がない", m_file("evidence/S-002.yaml", lambda d: d[0].pop("locator"))),
+    ("grounded item on inferred evidence only (warning)", "根拠がすべて推定（confidence: inferred）の項目 1 件: T-009",
+     m_file("glossary.yaml", lambda d: next(t for t in d if t["id"] == "T-009").update(basis="grounded"))),
     ("final step without end", "next がない", m_flow("BF-02-S02", lambda s: s.pop("end"))),
     ("end and next together", "end: true の手順に next", m_flow("BF-02-S02", lambda s: s.update(next=["BF-02-S01"]))),
     ("unreachable step", "到達できない", m_flow("BF-01-S03", lambda s: s.update(next=[{"when": "a", "to": "BF-01-S06"}, {"when": "b", "to": "BF-01-S06"}]))),
@@ -346,6 +367,43 @@ def intake_checks(tmp, base):
     report("--link-sources follows source_root too", code == 0, out)
 
 
+def loading_checks(tmp, base):
+    w = tmp / "loading"
+    shutil.copytree(base, w, ignore=shutil.ignore_patterns("site"))
+    ev = w / "evidence" / "S-002.yaml"
+    ev_text = ev.read_text(encoding="utf-8")
+    lines = ev_text.splitlines(keepends=True)
+    lines[1] = lines[1].replace("kind: entity,", "kind: entity, kind: rule,", 1)   # EV-002-0002, line 2
+    ev.write_text("".join(lines), encoding="utf-8")
+    code, out = run(CHECK, w)
+    msg = "evidence/S-002.yaml: -: キー「kind」が重複している（2 行目）"
+    report("intake: a key written twice is an error, with its line", code == 1 and msg in out, out)
+    code, out = run(VALIDATE, w)
+    report("validate: a key written twice is an error, with its line", code == 1 and msg in out, out)
+    ev.write_text(ev_text, encoding="utf-8")
+
+    # broken optional files stop the build cleanly, and the site already there stays as it was
+    code, out = run(BUILD, w, "--date", "2026-01-01")
+    built, h = code == 0, tree_hash(w / "site")
+    for rel, text in (("model/narrative.yaml", "- just a list\n"), ("model/narrative.yaml", "pages: ok\n"), ("profile.yaml", "- x\n")):
+        p = w / rel
+        keep = p.read_text(encoding="utf-8")
+        p.write_text(text, encoding="utf-8")
+        code, out = run(BUILD, w, "--date", "2026-01-02")
+        report(f"build refuses {rel} written as {text.strip()!r} without a traceback and keeps the old site",
+               built and code == 1 and "Traceback" not in out and "ビルドしない" in out and tree_hash(w / "site") == h, out)
+        p.write_text(keep, encoding="utf-8")
+
+    # a later stage's file next to a missing one: refused unless --stage says the partial build is intended
+    (w / "model" / "cq.yaml").unlink()
+    code, out = run(BUILD, w, "--date", "2026-01-02")
+    report("build refuses a missing file before a later stage's file and keeps the old site",
+           built and code == 1 and "model/cq.yaml がない" in out and "--stage 6" in out and tree_hash(w / "site") == h
+           and not (w / "site.new").exists(), out)
+    code, out = run(BUILD, w, "--stage", "6", "--date", "2026-01-02")
+    report("--stage builds the intended partial model", code == 0 and "stage 6" in out, out)
+
+
 def baseline_checks(tmp, base):
     w = tmp / "baseline"
     shutil.copytree(base, w)
@@ -505,6 +563,7 @@ def main():
             else:
                 report(f"mutation: {name}", expect in out and not crashed, out)
 
+        loading_checks(tmp, base)
         baseline_checks(tmp, base)
         build_checks(tmp, base)
 

@@ -57,11 +57,32 @@ PASCAL = re.compile(r"^[A-Z][A-Za-z0-9]*$")
 CAMEL = re.compile(r"^[a-z][A-Za-z0-9]*$")
 MODEL_PREFIXES = {p for p, st in OWNER_STAGE.items() if st >= 1}
 EV_FIELDS = ("source", "locator", "kind", "statement", "quote", "tense", "confidence")
+# Intake enums, checked here too so that build.py (which runs only this validator) refuses evidence that
+# check_intake.py (sumidashi-intake) would reject. Keep these sets identical to the ones in check_intake.py.
+SRC_KIND = {"document", "spreadsheet", "slide", "code", "schema", "data", "requirement",
+            "notes", "image", "diagram", "other"}
+SRC_STATUS = {"pending", "extracted", "skipped"}
+SENSITIVITY = {"normal", "restricted"}
+TENSE = {"as-is", "to-be", "mixed", "unknown"}
+EV_KIND = {"term", "actor", "external-system", "entity", "attribute", "relationship", "state",
+           "rule", "event", "task", "function", "screen", "report", "interface", "pain", "goal",
+           "constraint", "nfr", "volume", "decision"}
+CONFIDENCE = {"grounded", "inferred"}
+EV_REQUIRED = ("source", "locator", "statement")   # kind, tense and confidence: required through their enums
+# profile.yaml (written by sumidashi-intake)
+STYLE = {"dearu", "desumasu"}
+DEPTH = {"light", "standard", "full"}
+# model/narrative.yaml: the pages of the site that can have a lead paragraph
+NARRATIVE_PAGES = ("index", "actors", "changes", "glossary", "data-model", "domain-model", "ontology", "flows",
+                   "functions", "traceability", "issues", "sources")
 
 # The types every file must have where a wrong type would mislead or stop the checks: mappings,
-# lists of mappings, IDs and keys ("str") and lists of IDs ("strs"). Each file is checked against
+# lists of mappings, IDs and keys ("str"), lists of IDs ("strs") and true/false ("bool": a quoted
+# "false" is a string, and a string is true wherever it is tested). Each file is checked against
 # this first; a part of the wrong type is reported once, with file, item and field, and left out,
 # so the rules after it never see an unexpected type. Prose fields are not listed: they are only read.
+# build.py renders what these checks returned, so every field it relies on must be listed here.
+# cq.yaml `answerable` is not listed: check_cq requires it to be true or false.
 ITEM = {"id": "str", "refs": "strs", "basis": "str", "status": "str"}
 SHAPES = {
     "sources": [{"id": "str", "path": "str", "tense": "str", "derived_from": "str", "version_of": "str",
@@ -74,9 +95,10 @@ SHAPES = {
     "glossary.yaml": [dict(ITEM, term="str", qualifier="str", reading="str", aliases="strs", avoid="strs",
                            related="strs", context="str")],
     "concepts.yaml": {"entities": [dict(ITEM, term="str", kind="str", occurs_at="str", states="strs",
-                                        attributes=[{"name": "str", "term": "str"}],
+                                        attributes=[{"name": "str", "term": "str", "key": "bool"}],
                                         transitions=[{"from": "str", "to": "str", "by": "str"}])],
-                      "relationships": [dict(ITEM, cardinality="str", **{"from": "str", "to": "str"})]},
+                      "relationships": [dict(ITEM, cardinality="str", **{"from": "str", "to": "str"},
+                                             optional={"from": "bool", "to": "bool"})]},
     "domain.yaml": {"contexts": [dict(ITEM, classification="str", entities="strs", terms="strs")],
                     "context_map": [dict(ITEM, relation="str", **{"from": "str", "to": "str"})],
                     "aggregates": [dict(ITEM, context="str", root="str", members="strs", review="str",
@@ -85,17 +107,20 @@ SHAPES = {
                     "policies": [dict(ITEM, when="str", action="str", context="str")]},
     "flows.yaml": [dict(ITEM, goals="strs", trigger_event="str", lanes="strs", start="str",
                         steps=[dict(ITEM, lane="str", type="str", via="str", change="str", function="str", event="str",
-                                    reads="strs", writes="strs", resolves="strs", as_is_refs="strs", next="next")],
+                                    reads="strs", writes="strs", resolves="strs", as_is_refs="strs", next="next",
+                                    end="bool")],
                         removed_steps=[{"as_is_refs": "strs", "refs": "strs"}])],
     "functions.yaml": [dict(ITEM, context="str", type="str", priority="str", change="str", actors="strs", steps="strs",
-                            external_systems="strs", goals="strs")],
+                            external_systems="strs", goals="strs", supporting="bool")],
     "ontology.yaml": {"object_types": [dict(ITEM, api_name="str", entity="str", title_property="str", is_a="str",
                                             properties=[{"name": "str", "api_name": "str", "type": "str",
-                                                         "attribute": "str", "target": "str"}])],
+                                                         "attribute": "str", "target": "str", "from_states": "bool"}])],
                       "link_types": [dict(ITEM, cardinality="str", relationship="str", **{"from": "str", "to": "str"})],
                       "action_types": [dict(ITEM, api_name="str", function="str", actors="strs", effects="effects")]},
     "cq.yaml": [dict(ITEM, goals="strs", path="strs", question_ref="str",
                      answer={"properties": "strs", "filters": [{"property": "str"}]})],
+    "profile.yaml": {"system_name": "str", "depth": "str", "style": "str", "source_root": "str"},
+    "narrative.yaml": {"pages": {p: "str" for p in NARRATIVE_PAGES}},
 }
 
 
@@ -146,6 +171,34 @@ def as_list(v):
     return v if isinstance(v, list) else [v]
 
 
+class UniqueKeyLoader(yaml.SafeLoader):
+    """yaml.safe_load that also notes every key written twice in one mapping, where safe_load
+    silently keeps the last value. check_intake.py (sumidashi-intake) has a copy: keep the two the same."""
+
+    def __init__(self, stream):
+        super().__init__(stream)
+        self.duplicates = []   # (key, line) of each repeated key
+
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for key_node, _ in node.value:
+            if isinstance(key_node, yaml.ScalarNode) and key_node.tag != "tag:yaml.org,2002:merge":
+                key = self.construct_object(key_node)
+                if key in seen:
+                    self.duplicates.append((key, key_node.start_mark.line + 1))
+                seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+def load_unique(fh):
+    """Parse one YAML document: (data, [(key, line) of the keys written twice])."""
+    loader = UniqueKeyLoader(fh)
+    try:
+        return loader.get_single_data(), loader.duplicates
+    finally:
+        loader.dispose()
+
+
 class Validator:
     def __init__(self, root: Path, stage: int):
         self.root = root
@@ -173,12 +226,16 @@ class Validator:
     def load_yaml(self, path: Path, label: str):
         try:
             with path.open(encoding="utf-8") as fh:
-                return yaml.safe_load(fh)
+                data, dups = load_unique(fh)
         except yaml.YAMLError as e:
             self.err(label, None, f"YAML を解析できない: {str(e).splitlines()[0]}")
+            return None
         except OSError as e:
             self.err(label, None, f"読めない: {e}")
-        return None
+            return None
+        for key, line in dups:
+            self.err(label, None, f"キー「{short(key)}」が重複している（{line} 行目）")
+        return data
 
     def register(self, iid, kind, label, item):
         p = prefix_of(iid)
@@ -193,9 +250,15 @@ class Validator:
 
     def shape(self, label, owner, where, value, spec):
         """Check a loaded value against its SHAPES entry and return it with the wrong parts left out."""
+        here = where or "ファイル全体"
+        if spec == "bool":   # checked before the null test below: a key written with no value is not false
+            if isinstance(value, bool):
+                return value
+            shown = "空" if value is None else short(value)
+            self.err(label, owner, f"{here}: 「{shown}」は true か false で書く" + ("（引用符で囲まない）" if isinstance(value, str) else ""))
+            return None
         if value is None:
             return None
-        here = where or "ファイル全体"
         if spec == "str":
             if isinstance(value, str):
                 return value
@@ -264,14 +327,31 @@ class Validator:
                 out[k] = self.shape(label, oid, f"{where}.{k}" if where else k, out[k], sub)
         return out
 
+    def load_optional(self, name, label):
+        """profile.yaml or model/narrative.yaml: optional, but type-checked like the rest when present."""
+        p = self.root / label
+        if p.exists():
+            self.data[name] = self.shape(label, None, "", self.load_yaml(p, label), SHAPES[name])
+        return self.data.get(name)
+
     def load_intake(self):
+        prof = self.load_optional("profile.yaml", "profile.yaml")
+        if isinstance(prof, dict):
+            self.enum("profile.yaml", None, prof, "style", STYLE, required=False)
+            self.enum("profile.yaml", None, prof, "depth", DEPTH, required=False)
         src = self.root / "sources" / "index.yaml"
         if src.exists():
             label = "sources/index.yaml"
             for s in as_list(self.shape(label, None, "", self.load_yaml(src, label), SHAPES["sources"])):
-                if s.get("id"):
-                    self.sources[s["id"]] = s
-                    self.register(s["id"], "source", label, s)
+                if not s.get("id"):
+                    self.err(label, None, "id のない要素がある")
+                    continue
+                self.sources[s["id"]] = s
+                self.register(s["id"], "source", label, s)
+                # the same values check_intake.py accepts (the rest of its source checks stay there)
+                for f, allowed in (("kind", SRC_KIND), ("tense", TENSE), ("status", SRC_STATUS)):
+                    self.enum(label, s["id"], s, f, allowed)
+                self.enum(label, s["id"], s, "sensitivity", SENSITIVITY, required=False)
         else:
             self.warn("sources/index.yaml", None, "ファイルがない（sumidashi-intake 未実施）")
         evdir = self.root / "evidence"
@@ -280,10 +360,21 @@ class Validator:
                 if p.name.startswith("_"):
                     continue
                 label = f"evidence/{p.name}"
+                if src.exists() and p.stem not in self.sources:
+                    self.err(label, None, f"ファイル名 {p.stem} に対応するソースがない")
                 for r in as_list(self.shape(label, None, "", self.load_yaml(p, label), SHAPES["evidence"])):
-                    if r.get("id"):
-                        self.evidence[r["id"]] = r
-                        self.register(r["id"], "evidence", label, r)
+                    if not r.get("id"):
+                        self.err(label, None, "id のない記録がある")
+                        continue
+                    eid = r["id"]
+                    self.evidence[eid] = r
+                    self.register(eid, "evidence", label, r)
+                    # the record checks of check_intake.py, so that the build refuses what the intake check rejects
+                    self.require(label, eid, r, EV_REQUIRED)
+                    for f, allowed in (("kind", EV_KIND), ("tense", TENSE), ("confidence", CONFIDENCE)):
+                        self.enum(label, eid, r, f, allowed)
+                    if r.get("source") and r["source"] != p.stem:
+                        self.err(label, eid, f"source が {r['source']} だがファイルは {p.stem}")
         q = self.root / "questions.yaml"
         if q.exists():
             label = "questions.yaml"
@@ -307,6 +398,13 @@ class Validator:
             if d is None and len(self.errors) == n_err:
                 self.err(label, None, f"ステージ{st}のファイルが空")
             self.data[name] = self.shape(label, None, "", d, SHAPES[name])
+        narr = self.load_optional("narrative.yaml", "model/narrative.yaml")   # lead paragraphs of the site, any stage
+        pages = narr.get("pages") if isinstance(narr, dict) else None
+        if isinstance(pages, dict):
+            unknown = [str(k) for k in pages if k not in NARRATIVE_PAGES]
+            if unknown:
+                self.warn("model/narrative.yaml", None, f"pages にサイトにないページ名がある: {', '.join(unknown)}"
+                                                       f"（使えるのは {', '.join(NARRATIVE_PAGES)}）")
 
     # ---------- generic checks ----------
     def ref(self, label, owner, field, value, allowed, retired_ok=False):
@@ -1214,6 +1312,24 @@ class Validator:
             return self.source_root(nxt, depth + 1)
         return sid
 
+    def grounded_on_inferred(self):
+        """basis: grounded says the evidence states the item; refs that are all readings (confidence: inferred) do not."""
+        per_file = defaultdict(list)
+        for iid, meta in self.items.items():
+            item = meta["item"]
+            if meta["kind"] in ("source", "evidence", "question") or not isinstance(item, dict):
+                continue
+            basis = item.get("basis")
+            if meta["kind"] == "step":   # a step without its own basis inherits the flow's
+                basis = basis or ((self.items.get(iid.rsplit("-", 1)[0]) or {}).get("item") or {}).get("basis")
+            evs = [self.evidence.get(r) for r in as_list(item.get("refs"))]
+            if basis == "grounded" and evs and all(e and e.get("confidence") == "inferred" for e in evs):
+                per_file[meta["file"]].append(iid)
+        for f, ids in per_file.items():
+            shown = ", ".join(ids[:15]) + (" ほか" if len(ids) > 15 else "")
+            self.warn(f, None, f"basis が grounded なのに根拠がすべて推定（confidence: inferred）の項目 {len(ids)} 件: {shown}"
+                               "（資料に書かれた根拠を refs に加えるか、basis を inferred にする）")
+
     def single_source(self):
         per_file = defaultdict(list)
         for iid, meta in self.items.items():
@@ -1317,6 +1433,7 @@ class Validator:
             item = f["item"]
             if f["kind"] not in ("source", "evidence", "question", "step") and isinstance(item, dict):
                 self.refs(f["file"], item.get("id"), "refs", item.get("refs"), {"EV"})
+        self.grounded_on_inferred()
         self.check_questions()
         self.check_overview_refs()
         self.check_glossary_refs()

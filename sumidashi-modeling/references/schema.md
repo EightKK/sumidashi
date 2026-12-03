@@ -8,15 +8,17 @@ Conventions:
 - **R** = required, **O** = optional, **C** = conditionally required (condition stated).
 - `[X]` = list of X. `ID(P)` = an existing ID with prefix `P`.
 - IDs, ID references, keys and enum values are strings; lists of IDs contain only non-empty strings. A value of the wrong type (a list where an ID belongs, text where a mapping belongs, `null` inside `refs`) is an error that names the file, the item and the field.
+- Booleans (`optional.from`, `optional.to`, attribute `key`, step `end`, `supporting`, property `from_states`, `answerable`) are an unquoted `true` or `false`. `"false"` in quotes is a string, which every check and the site would read as true, so it is an error, as is a boolean key written with no value.
+- A key may appear only once in a mapping. YAML keeps the last of two silently, so a key written twice is an error that names the file and the line.
 - IDs are never reused and never renumbered. To drop an item, set `status: retired` and keep it.
 - Quote any string in a flow-style list (`[...]`) that contains a comma, colon or `#`: `[製造指図は月に約1,200件発行される]` silently becomes two items, 「製造指図は月に約1」 and 「200件発行される」. Block-style lists (`- ...`) are safer for prose.
 
 ## Contents
 
 1. ID formats
-2. Intake files: `sources/index.yaml`, `evidence/*.yaml`, `evidence/_index.yaml`, `questions.yaml`
+2. Intake files: `profile.yaml`, `sources/index.yaml`, `evidence/*.yaml`, `evidence/_index.yaml`, `questions.yaml`
 3. Common model fields
-4. Model files: overview, glossary, concepts, domain, flows, functions, ontology, cq
+4. Model files: overview, glossary, concepts, domain, flows, functions, ontology, cq, narrative
 5. Stages and forward references
 6. Validator rules (errors and warnings)
 
@@ -48,6 +50,19 @@ Conventions:
 Evidence IDs carry their source number (`EV-007-0041` belongs to `S-007`), so parallel workers never collide and need no ID ranges. `S-USER` holds what the user said in the conversation and at gates.
 
 ## 2. Intake files
+
+### `profile.yaml` — the project profile
+
+Optional as a whole; when present it is a mapping, and the build and the checks read it as follows.
+
+| Field | | Values / meaning |
+|---|---|---|
+| `system_name` | O | the system's name, shown in the header of every page (`システム` when missing) |
+| `purpose_hint`, `scope_hint` | O | Japanese prose from the conversation |
+| `stakeholders` | O | `[text]` |
+| `depth` | O | `light` `standard` `full` |
+| `style` | O | `dearu` (default) `desumasu`: the register the build's lint expects |
+| `source_root` | O | the folder source paths start from, relative to `sumidashi/`; only when the workspace sits outside the project that holds the materials |
 
 ### `sources/index.yaml` — list of sources
 
@@ -360,6 +375,8 @@ A path is connected when each link type joins the object types on either side of
 
 `pages: {index: .., actors: .., changes: .., glossary: .., data-model: .., domain-model: .., ontology: .., flows: .., functions: .., traceability: .., issues: .., sources: ..}`: one lead paragraph per page, shown under the page title. Background, purpose and principles live in `overview.yaml` only; do not repeat them here.
 
+Optional, and read at every stage. The file is a mapping, `pages` a mapping and each paragraph a string; any other shape is an error. A page name the site does not have is a warning, since its paragraph would never be shown.
+
 ### `model/_report.yaml` — written by the validator (and by `build.py`, which runs it)
 
 `stage`, `errors`, `warnings` (list of strings), `counts` (per artifact), `basis` (counts), `status` (counts), `unanswerable_cq` ([ID]), `aggregates_review_required` ([ID]), `evidence_changes` (empty, or `added`, `changed`, `removed` [ID(EV)], `sources_added_to` [ID(S)], `affected` and `affected_by_source` [ID] of items citing changed evidence or evidence of a source that gained records, `rereview` [ID] of the `reviewed` items among them, flow steps counted as their flow).
@@ -386,7 +403,7 @@ The evidence the model was last approved against: `evidence` maps every `ID(EV)`
 
 Errors (exit 1):
 
-- YAML parse failure; empty model file; value of the wrong type (see Conventions); duplicate ID anywhere; ID not matching its regex; missing required or conditionally required field; value outside its enum.
+- YAML parse failure; key written twice in one mapping; empty model file; value of the wrong type (see Conventions), a quoted `"false"` included; duplicate ID anywhere; ID not matching its regex; missing required or conditionally required field; value outside its enum. These cover `profile.yaml`, `model/narrative.yaml` and the intake files as well: a source without `id` or with `kind`, `tense`, `status` or `sensitivity` outside its enum; an evidence record without `id`, `source`, `locator` or `statement`, with `kind`, `tense` or `confidence` outside its enum, or with a `source` other than its file's; an evidence file named after no source. The sets are the ones `check_intake.py` uses, so `build.py`, which runs only this validator, refuses evidence the intake check would reject.
 - Reference to an ID that does not exist, or to a `retired` item from a live item.
 - `basis` other than `proposed` with empty `refs` (empty elements do not count); `proposed` without `rationale`.
 - Glossary: `reading` not hiragana; same `term` twice without distinct `qualifier`s; alias equal to another entry's term.
@@ -405,6 +422,7 @@ Warnings (printed, exit 0):
 - Entity with no relationships; context with one entity; flow over 15 steps.
 - `changed`/`new` step without `resolves`; `changed`/`kept` step without `as_is_refs`.
 - Item whose `refs` rest on a single original source (sources linked by `derived_from` or `version_of` count as one).
+- `grounded` item whose `refs` are all `confidence: inferred` evidence (a flow step without its own `basis` counts as its flow's): add evidence that states it, or set `basis: inferred`.
 - Property without `attribute`; aggregate with `review: required`; entity with `states` but no `transitions`; `as_is_refs` citing evidence of `unknown` tense.
 - Questions (from stage 3): `assumed` item without `affects`; `answered` item whose `affects` include items that do not cite its `answer_evidence`.
 - Evidence changed since `model/_baseline.yaml`: what was added, corrected or removed, the items that cite it, the items citing a source that gained records, and the `reviewed` items among them.

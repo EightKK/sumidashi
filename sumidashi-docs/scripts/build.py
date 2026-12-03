@@ -4,7 +4,10 @@
 Usage: python build.py [SUMIDASHI_DIR] [--stage N] [--date YYYY-MM-DD] [--redact-quotes] [--share] [--link-sources]
 
 - Validates first, with validate.py (next to this file, or in the sumidashi-modeling skill beside
-  this one), up to --stage or else the last stage whose files exist. Any validation error: no build.
+  this one), up to --stage or else the last stage whose files all exist. Any validation error: no build.
+  Without --stage, a file of a later stage next to a missing one stops the build: add the missing
+  file, or pass --stage N for an intended partial build.
+- Renders the YAML exactly as validate.py loaded and type-checked it; nothing is read a second time.
 - Every page is static HTML and every diagram is static SVG drawn by diagrams.py, so the site
   reads, prints and searches (Ctrl+F) without JavaScript. site.js adds search, hover cards,
   filters, sorting, diagram zoom/pan/fullscreen and highlighting.
@@ -176,14 +179,10 @@ class Site:
 
     # ================================================================ loading
     def y(self, rel, default=None):
-        name = rel.split("/")[-1]
-        if rel.startswith("model/") and STAGE_OF.get(name, 0) > self.stage:
-            return default   # a later stage than the one validated: left out of this build
-        p = self.root / rel
-        if not p.exists():
-            return default
-        with p.open(encoding="utf-8") as fh:
-            d = yaml.safe_load(fh)
+        """A file as validate.py loaded and type-checked it: the model files of the validated stages (later
+        ones are left out of this build), model/narrative.yaml and profile.yaml. Never read a second time,
+        so the site shows only what the validator saw."""
+        d = self.v.data.get(rel.split("/")[-1])
         return default if d is None else d
 
     def load(self):
@@ -201,17 +200,11 @@ class Site:
         self.ots, self.lts, self.ats = as_list(o.get("object_types")), as_list(o.get("link_types")), as_list(o.get("action_types"))
         self.cqs = as_list(self.y("model/cq.yaml", []))
         self.narr = (self.y("model/narrative.yaml", {}) or {}).get("pages", {}) or {}
-        self.questions = as_list(self.y("questions.yaml", []))
-        self.sources = as_list(self.y("sources/index.yaml", []))
-        self.evidence = defaultdict(list)
-        evdir = self.root / "evidence"
-        for p in sorted(evdir.glob("*.yaml")) if evdir.exists() else []:
-            if p.name.startswith("_"):
-                continue
-            with p.open(encoding="utf-8") as fh:
-                for r in as_list(yaml.safe_load(fh)):
-                    if isinstance(r, dict) and r.get("id"):
-                        self.evidence[r.get("source") or p.stem].append(r)
+        self.questions = list(self.v.questions)
+        self.sources = list(self.v.sources.values())
+        self.evidence = defaultdict(list)   # per source: evidence files by name, records in file order
+        for r in self.v.evidence.values():
+            self.evidence[r.get("source")].append(r)
         self.style = self.profile.get("style", "dearu")
         self.system = self.profile.get("system_name") or "システム"
 
@@ -1653,13 +1646,24 @@ class Site:
 
     # ================================================================ main
     def validate(self):
-        """Run validate.py on the model first: a site built from a model with errors spreads broken links."""
+        """Run validate.py on the model first: a site built from a model with errors spreads broken links.
+        The site is then built from what the validator loaded (self.v), never from a second read of the YAML."""
         V = load_validator()
         self.stage = self.args.stage or V.highest_stage(self.root)
+        mdir = self.root / "model"
+        ahead = [n for st, n in V.STAGE_FILES if st > self.stage and (mdir / n).exists()]
+        if ahead and not self.args.stage:
+            # a later stage's file next to a missing one: more likely a lost file than a model at an earlier stage
+            last = max(st for st, n in V.STAGE_FILES if n in ahead)
+            missing = [f"model/{n}" for st, n in V.STAGE_FILES if st <= last and not (mdir / n).exists()]
+            partial = f"か、ステージ{self.stage}までのビルドのつもりなら --stage {self.stage} を付けて実行する" if self.stage else ""
+            print(f"ステージ{self.stage + 1}以降のファイル（{'、'.join(ahead)}）があるのに {'、'.join(missing)} がない。"
+                  f"ないファイルを足す{partial}（ビルドしない。site/ は前回のまま）")
+            return False
         if not self.stage:
             print(f"{self.root / 'model' / 'overview.yaml'} がない。sumidashi-modeling でモデルを作ってからビルドする")
             return False
-        v = V.Validator(self.root, self.stage)
+        v = self.v = V.Validator(self.root, self.stage)
         v.run()
         v.write_report()
         self.report = v.report()
@@ -1721,7 +1725,8 @@ class Site:
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("root", nargs="?", default="sumidashi")
-    ap.add_argument("--stage", type=int, choices=range(1, 8), help="validate and build up to this stage (default: the last stage whose files exist)")
+    ap.add_argument("--stage", type=int, choices=range(1, 8), help="validate and build up to this stage (default: the last stage whose files all exist; "
+                    "refused when a later stage's file exists while one before it is missing)")
     ap.add_argument("--date", help="date shown in the header (YYYY-MM-DD)")
     ap.add_argument("--redact-quotes", action="store_true", help="leave evidence quotes out of the HTML")
     ap.add_argument("--share", action="store_true", help="for a site that leaves the team: no quotes, restricted sources by ID only")
