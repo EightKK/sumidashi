@@ -416,6 +416,88 @@ def loading_checks(tmp, base):
     report("--stage builds the intended partial model", code == 0 and "stage 6" in out, out)
 
 
+def all_reviewed(ws):
+    """The user approved every model item."""
+    for p in (ws / "model").glob("*.yaml"):
+        p.write_text(p.read_text(encoding="utf-8").replace("status: draft", "status: reviewed"), encoding="utf-8")
+
+
+def correct_evidence(ws, eid):
+    p = ws / "evidence" / f"S-{eid.split('-')[1]}.yaml"
+    ev = ld(p)
+    next(r for r in ev if r["id"] == eid)["statement"] += "（訂正）"
+    dump(p, ev)
+
+
+def rereview_of(ws):
+    """The reviewed items the last validate run lists for review again, with what changed: {ID: detail}."""
+    ch = ld(ws / "model" / "_report.yaml").get("evidence_changes") or {}
+    return {i: (ch.get("rereview_detail") or {}).get(i) for i in ch.get("rereview") or []}
+
+
+def approval_checks(tmp, base):
+    """Each reviewed item is compared with its own approval record, so a notice stays until that item is approved again."""
+    w = tmp / "approval"
+    shutil.copytree(base, w)
+    all_reviewed(w)
+    code, out = run(VALIDATE, w, "--stage", 7, "--baseline")
+    rec = (ld(w / "model" / "_baseline.yaml").get("items") or {}).get("F-003") or {}
+    report("--baseline records each reviewed item, its fields and the evidence it cites",
+           code == 0 and "EV-001-0008" in (rec.get("evidence") or {}) and "summary" in (rec.get("fields") or {}), out)
+    correct_evidence(w, "EV-001-0008")   # cited by AG-01 and F-003
+    want = {"AG-01": {"evidence": ["EV-001-0008"]}, "F-003": {"evidence": ["EV-001-0008"]}}
+    code, out = run(VALIDATE, w, "--stage", 7)
+    report("a corrected record flags the reviewed items that cite it, with the reason",
+           code == 0 and rereview_of(w) == want and "F-003（根拠の訂正 EV-001-0008）" in out, out)
+    code, out = run(VALIDATE, w, "--stage", 3, "--baseline")   # a gate that does not load functions.yaml
+    out += run(VALIDATE, w, "--stage", 7)[1]
+    report("a --baseline at a lower stage keeps the notices", code == 0 and rereview_of(w) == want, out)
+    code, out = run(VALIDATE, w, "--stage", 7, "--baseline")
+    out += run(VALIDATE, w, "--stage", 7)[1]
+    report("a --baseline without --approve keeps the notices",
+           code == 0 and "見直し待ちのまま残した項目 2 件: AG-01, F-003" in out and rereview_of(w) == want, out)
+    code, out = run(VALIDATE, w, "--stage", 7, "--baseline", "--approve", "F-003")
+    out += run(VALIDATE, w, "--stage", 7)[1]
+    report("--approve F-003 clears F-003 and leaves AG-01", code == 0 and list(rereview_of(w)) == ["AG-01"], out)
+
+    fn = ld(w / "model" / "functions.yaml")
+    f1 = next(f for f in fn if f["id"] == "F-001")
+    f1["summary"] = "受注と在庫から、品目ごとの所要量を計算する。"   # wording only: the evidence is unchanged
+    dump(w / "model" / "functions.yaml", fn)
+    m_flow("BF-02-S01", lambda s: s.update(description="現品票のバーコードからロット番号を読み取る。"))(w / "model")
+    code, out = run(VALIDATE, w, "--stage", 7)
+    got = rereview_of(w)
+    report("an edit of a reviewed item is flagged with the fields and steps that changed",
+           code == 0 and got.get("F-001") == {"fields": ["summary"]} and got.get("BF-02") == {"steps": ["BF-02-S01"]}
+           and "F-001（変わった項目 summary）" in out and "BF-02（変わった手順 BF-02-S01）" in out, out)
+    code, out = run(BUILD, w, "--date", "2026-01-01")
+    issues = (w / "site" / "issues.html").read_text(encoding="utf-8")
+    report("the site says what changed in each item to review again", code == 0 and "<code>summary</code> が変わった" in issues
+           and 'data-id="EV-001-0008">EV-001-0008</a></span> が訂正・削除された' in issues, out)
+
+    before = (w / "model" / "_baseline.yaml").read_text(encoding="utf-8")
+    code, out = run(VALIDATE, w, "--stage", 7, "--baseline", "--approve", "F-001,F-999,BF-02-S01")
+    code2, out2 = run(VALIDATE, w, "--approve", "F-001")
+    report("--approve refuses unknown IDs and steps, and needs --baseline",
+           code == 1 and "F-999: 存在しない" in out and "BF-02-S01: 手順はフローごと承認する" in out and code2 == 2
+           and before == (w / "model" / "_baseline.yaml").read_text(encoding="utf-8"), out + out2)
+
+    # a baseline written before records per item: compared as before, and its pending changes survive the next --baseline
+    old = tmp / "old-baseline"
+    shutil.copytree(base, old)
+    all_reviewed(old)
+    run(VALIDATE, old, "--baseline")
+    b = ld(old / "model" / "_baseline.yaml")
+    dump(old / "model" / "_baseline.yaml", {k: b[k] for k in ("validator_version", "stage", "evidence")})
+    correct_evidence(old, "EV-001-0008")
+    code, out = run(VALIDATE, old)
+    ok = code == 0 and out.count("古い形式") == 1 and rereview_of(old) == want and "Traceback" not in out
+    code, out2 = run(VALIDATE, old, "--baseline")
+    out += out2 + run(VALIDATE, old)[1]
+    report("an older baseline without item records still works", ok and code == 0 and rereview_of(old) == want
+           and "items" in ld(old / "model" / "_baseline.yaml") and out.count("古い形式") == 2, out)
+
+
 def baseline_checks(tmp, base):
     w = tmp / "baseline"
     shutil.copytree(base, w)
@@ -438,14 +520,15 @@ def baseline_checks(tmp, base):
            and "根拠が追加された資料（S-001）を引いている項目" in out and "見直しが必要な項目 1 件: E-004" in out, out)
     code, out = run(BUILD, w, "--date", "2026-01-01")
     issues = (w / "site" / "issues.html").read_text(encoding="utf-8")
-    report("the site shows what to review again", code == 0 and "根拠が変わって見直す項目" in issues
-           and "根拠が変わった承認済みの項目" in (w / "site" / "index.html").read_text(encoding="utf-8"), out)
+    report("the site shows what to review again", code == 0 and "承認後に変わって見直す項目" in issues
+           and "承認後に根拠や内容が変わった項目" in (w / "site" / "index.html").read_text(encoding="utf-8"), out)
     f = ld(w / "model" / "functions.yaml")
     f[0]["refs"] = ["EV-001-9999"]
     dump(w / "model" / "functions.yaml", f)
     before = (w / "model" / "_baseline.yaml").read_text(encoding="utf-8")
     code, out = run(VALIDATE, w, "--baseline")
     report("--baseline is not recorded while there are errors", code == 1 and before == (w / "model" / "_baseline.yaml").read_text(encoding="utf-8"), out)
+    approval_checks(tmp, base)
 
 
 def state_checks(tmp, base):

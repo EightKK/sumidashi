@@ -30,7 +30,7 @@ Every model item carries `id`, `basis`, `refs`, `rationale`, `status` (schema.md
 
 - `basis`: `grounded` (evidence states it), `inferred` (reasonable reading of evidence), `proposed` (your design decision). Be honest. A to-be design legitimately contains many `proposed` items; hiding them as `grounded` removes exactly the items a reviewer most needs to see.
 - `refs` cite `EV` IDs. A decision the user made in conversation is cited through its `S-USER` record (`EV-USER-####`), so it is `grounded`, not `proposed`. If the record does not exist yet, add it to `evidence/S-USER.yaml` first.
-- `status`: `draft` → `reviewed` when the user approves the gate covering the file (set it on every item of that file). Any later change to an item's meaning returns it to `draft`. To drop an item, set `retired`; IDs are never deleted, reused or renumbered.
+- `status`: `draft` → `reviewed` when the user approves the gate covering the file (set it on every item of that file). Any later change to an item's meaning returns it to `draft`. Once a baseline is recorded, the validator compares every `reviewed` item with what the user approved, so any later edit to it, a wording fix included, is listed with the fields that changed until the user approves it again (see the gate below). To drop an item, set `retired`; IDs are never deleted, reused or renumbered.
 
 ## Is the user present?
 
@@ -70,7 +70,7 @@ Work in this order; each stage feeds the next.
 
 After writing a stage, run `python sumidashi/tools/validate.py sumidashi --stage N` with N = that stage, and fix every error. References to IDs of later stages (a flow step naming `F-014` before functions exist) are reported as forward-reference warnings, not errors; they must resolve by stage 7.
 
-At each gate: run the validator, then show the user a short Japanese digest of what was decided, what is `proposed`, the warnings worth their attention, and the open questions. Wait for an actual user reply. Record approval in `state.md`, set the gate's items to `reviewed`, and turn any answers into `S-USER` evidence and `questions.yaml` updates. Then run `python sumidashi/tools/validate.py sumidashi --stage N --baseline`: it records the evidence the approved model rests on, so later changes to the evidence can be traced to the items they touch. If the user is absent, continue and list unreviewed stages in `state.md` (and record no baseline).
+At each gate: run the validator, then show the user a short Japanese digest of what was decided, what is `proposed`, the warnings worth their attention (among them the approved items listed as changed since approval, with what changed), and the open questions. Wait for an actual user reply. Record approval in `state.md`, set the gate's items to `reviewed`, and turn any answers into `S-USER` evidence and `questions.yaml` updates. Then run `python sumidashi/tools/validate.py sumidashi --stage N --baseline --approve ID,ID`: it records what the user approved (each item's content and the evidence it cites), so later changes to the evidence or to an approved item are traced to that item. Items approved for the first time are recorded without being named. `--approve` names the items the user approved again at this gate: those listed as needing review again (見直しが必要な項目) and those you had returned to `draft`; leave it out when there are none. Any other listed item keeps its old record and stays listed, whatever stage later runs cover, until the user approves it; the run names those it left waiting (見直し待ちのまま残した項目). If the user is absent, continue and list unreviewed stages in `state.md` (and record no baseline).
 
 When a later stage exposes a flaw in an earlier one, fix the earlier file and rerun the validator for that stage. Never patch around it downstream.
 
@@ -80,7 +80,7 @@ When you design on an assumption or around an open question, list the model item
 
 ### When the evidence changes
 
-New or corrected evidence can arrive after a gate (sumidashi-intake, "Adding sources later"). Run the validator: with a baseline recorded, it lists the evidence added, corrected or removed since, the items that cite it, and the `reviewed` items among them. Revisit each listed item; if its meaning changes, return it to `draft`. Show the user the list at the next gate, and record a new baseline after their approval.
+New or corrected evidence can arrive after a gate (sumidashi-intake, "Adding sources later"). Run the validator: with a baseline recorded, it lists the evidence added, corrected or removed since, the items that cite it, and the `reviewed` items among them. Revisit each listed item; if its meaning changes, return it to `draft`. Show the user the list at the next gate, and after their approval name those items in `--approve` when recording the baseline.
 
 ### 1. Overview
 

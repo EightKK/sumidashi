@@ -33,7 +33,7 @@ Between stages the skills stop at gates and ask you to review: open questions, a
 
 Claude works up to what you ask for: a request for the conceptual data model stops there (with the overview and glossary it needs) and offers the rest; a request to regenerate the documents only rebuilds them.
 
-When materials change after a review, the intake check names the files that changed since they were read, and the validator lists the evidence added or corrected, the design items that cite it and the approved ones to look at again.
+When materials change after a review, the intake check names the files that changed since they were read, and the validator lists the evidence added or corrected and the design items that cite it. Each approved item is compared with what was approved, so a corrected source or a later edit of the item (a wording fix included) flags it, with what changed, until the user approves it again.
 
 ## The HTML documents
 

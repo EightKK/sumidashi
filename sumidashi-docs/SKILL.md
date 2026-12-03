@@ -20,7 +20,7 @@ Do what the request asks for, no more. Decide the mode before touching any file:
 ## Before starting (site and rebuild mode)
 
 1. Read `sumidashi/state.md` and `profile.yaml`.
-2. Copy `scripts/build.py`, `scripts/diagrams.py` and the whole `assets/` folder from this skill to `sumidashi/tools/` (overwrite older copies). The build imports `diagrams.py`, imports `validate.py` from the same folder (sumidashi-modeling puts it there; copy it from that skill if it is missing or older than 2.1.0), and looks for `assets/` next to itself.
+2. Copy `scripts/build.py`, `scripts/diagrams.py` and the whole `assets/` folder from this skill to `sumidashi/tools/` (overwrite older copies). The build imports `diagrams.py`, imports `validate.py` from the same folder (sumidashi-modeling puts it there; copy it from that skill if it is missing or older than 2.2.0), and looks for `assets/` next to itself.
 3. In site mode, run `python sumidashi/tools/validate.py sumidashi --stage N` (N = the last stage reached, from `state.md`) before the wording pass. If it reports errors, go back to sumidashi-modeling: wording a model that fails validation is wasted work. The build runs the same validation again and refuses to build on errors, because a site built from a broken model spreads broken links.
 
 ## A. Japanese quality pass
@@ -28,6 +28,8 @@ Do what the request asks for, no more. Decide the mode before touching any file:
 Review the Japanese values in `model/*.yaml` that the request covers (all of them on a first build) and fix them in the YAML. Then write `sumidashi/model/narrative.yaml`: one lead paragraph per page under `pages:` (keys: index, actors, changes, glossary, data-model, domain-model, ontology, flows, functions, traceability, issues, sources). A lead says what the page shows and what to look at first, for that page's reader. Background, purpose and principles already live in `overview.yaml`; do not repeat them in the narrative.
 
 **Wording, not meaning.** This pass changes how things are said, never what is decided. Do not rename glossary terms, entity names or flow and function names, and do not change a definition's meaning, without asking the user: those were approved at modeling gates. List every edit to a `reviewed` item in `state.md` under 文言修正 so the reviewer can see them. An edit that would change meaning goes back to the user as a question.
+
+Rewording a `reviewed` item changes what the user approved, so when `model/_baseline.yaml` exists the validator lists it among the items to review again (変わった項目), and the site shows it on the top page and in the issues page. That is intended: the user confirms the new wording. At the end of the pass, tell the user which `reviewed` items you reworded (the 文言修正 list). After their OK, run `python sumidashi/tools/validate.py sumidashi --stage N --baseline --approve ID,ID` with those IDs, then build. Without their OK, build anyway and say that those items wait for their confirmation.
 
 Write in Japanese from the start. If you notice yourself composing an English sentence and converting it, stop and begin from what a Japanese engineer would say to a colleague.
 

@@ -138,7 +138,7 @@ Every model item (everything with an ID in section 4, except flow steps) carries
 | `rationale` | C | required when `basis: proposed`; one Japanese sentence |
 | `status` | R | `draft` `reviewed` `retired` |
 
-`reviewed` is set per item when the user approves the gate that covers its file. Items changed after approval go back to `draft`. `retired` items stay in the file and may not be referenced by non-retired items.
+`reviewed` is set per item when the user approves the gate that covers its file. Items changed after approval go back to `draft`; once a baseline is recorded, the validator lists every `reviewed` item that differs from what was approved until it is approved again with `--baseline --approve` (see `model/_baseline.yaml`). `retired` items stay in the file and may not be referenced by non-retired items.
 
 Flow steps carry `basis`/`refs`/`rationale` optionally; when omitted they inherit from the flow.
 
@@ -382,11 +382,16 @@ Optional, and read at every stage. The file is a mapping, `pages` a mapping and 
 
 ### `model/_report.yaml` — written by the validator (and by `build.py`, which runs it)
 
-`stage`, `errors`, `warnings` (list of strings), `counts` (per artifact), `basis` (counts), `status` (counts), `unanswerable_cq` ([ID]), `aggregates_review_required` ([ID]), `evidence_changes` (empty, or `added`, `changed`, `removed` [ID(EV)], `sources_added_to` [ID(S)], `affected` and `affected_by_source` [ID] of items citing changed evidence or evidence of a source that gained records, `rereview` [ID] of the `reviewed` items among them, flow steps counted as their flow).
+`stage`, `errors`, `warnings` (list of strings), `counts` (per artifact), `basis` (counts), `status` (counts), `unanswerable_cq` ([ID]), `aggregates_review_required` ([ID]), `evidence_changes` (empty, or: `added`, `changed`, `removed` [ID(EV)] since the last `--baseline`, `sources_added_to` [ID(S)], `affected` and `affected_by_source` [ID] of items citing changed evidence or evidence of a source that gained records; `rereview` [ID] of the `reviewed` items that changed since their approval, flow steps counted as their flow; `rereview_detail` {ID: what changed}: `evidence` [ID(EV)] cited and since corrected or removed, `fields` [top-level keys whose value changed, citations included], `steps` [ID of the flow's steps changed, added or removed], `sources` [ID(S)] of cited sources that gained records, only for an item with no approval record).
 
 ### `model/_baseline.yaml` — written by `validate.py --baseline`
 
-The evidence the model was last approved against: `evidence` maps every `ID(EV)` to a short hash of its `source`, `locator`, `kind`, `statement`, `quote`, `tense` and `confidence`. Recorded at each gate after the user's approval, and only when the validation has no errors. While it exists, every run compares the evidence with it and fills `evidence_changes`. Not edited by hand.
+What the user approved. Recorded after the user's approval at a gate, and only when the validation has no errors. Every run compares the model with it and fills `evidence_changes`. Not edited by hand.
+
+- `evidence`: every `ID(EV)` mapped to a short hash of its `source`, `locator`, `kind`, `statement`, `quote`, `tense` and `confidence`. Replaced at every `--baseline`; `added`, `changed`, `removed`, `affected` and `affected_by_source` compare with it, so they show what changed since the last gate.
+- `items`: one approval record per approved model item: `file`, `fields` (a hash per top-level key except `id` and `status`; for a flow, `steps` holds the order of its step IDs), `steps` (flows only: a hash per step; steps are approved with their flow) and `evidence` (the hash of each evidence record the item cites, its steps included). A `reviewed` item that differs from its record is in `rereview` until it is recorded again; one without a record is compared with `evidence` instead.
+
+`--baseline` records each `reviewed` item that has no record yet (first approval) and leaves existing records alone, so a run at any stage keeps every notice. `--approve ID,...` (only with `--baseline`) records the named items again, once the user has approved them again; each must exist at the run's stage, be `reviewed` and be an item (a flow, not one of its steps), or the run is an error and records nothing. Records of `draft` and `retired` items are kept, so approving one again shows what changed since its last approval. The record of an item that disappeared from a file the run read is dropped (a warning says so first: IDs are retired, not deleted). A file without `items`, written by an older validator, is compared by `evidence` alone as before, with one warning; the next `--baseline` records every `reviewed` item against the evidence as that file had it, so the changes it showed stay listed until approved.
 
 ## 5. Stages and forward references
 
@@ -428,4 +433,4 @@ Warnings (printed, exit 0):
 - `grounded` item whose `refs` are all `confidence: inferred` evidence (a flow step without its own `basis` counts as its flow's): add evidence that states it, or set `basis: inferred`.
 - Property without `attribute`; aggregate with `review: required`; entity with `states` but no `transitions`; entity with transitions whose state has no outgoing transition and is not in `terminal`, or appears in no transition; `as_is_refs` citing evidence of `unknown` tense.
 - Questions (from stage 3): `assumed` item without `affects`; `answered` item whose `affects` include items that do not cite its `answer_evidence`.
-- Evidence changed since `model/_baseline.yaml`: what was added, corrected or removed, the items that cite it, the items citing a source that gained records, and the `reviewed` items among them.
+- Changes since `model/_baseline.yaml`: the evidence added, corrected or removed since the last `--baseline`, the items that cite it and the items citing a source that gained records; the `reviewed` items that differ from their own approval record (cited evidence corrected or removed, fields or flow steps edited), each with what changed, until `--approve` records them again; approved items gone from their file; a baseline in the older format without `items`.

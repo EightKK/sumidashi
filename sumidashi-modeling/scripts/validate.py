@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Validate the sumidashi model against references/schema.md.
 
-Usage: python validate.py [SUMIDASHI_DIR] [--stage N] [--quiet] [--baseline]
+Usage: python validate.py [SUMIDASHI_DIR] [--stage N] [--quiet] [--baseline [--approve ID,...]]
 
 Prints one line per problem: LEVEL file: ID: message
 Writes SUMIDASHI_DIR/model/_report.yaml. Exit code 1 when there are errors.
---baseline: when there are no errors, also record the evidence the model now rests on in
-  model/_baseline.yaml (run it when the user approves a gate). Later runs list the evidence
-  added, corrected or removed since then, the items that cite it and the reviewed ones among them.
+--baseline: when there are no errors, also record in model/_baseline.yaml what the user approved
+  (run it when the user approves a gate): the evidence, and for each reviewed item without a record
+  yet its content and the evidence it cites. An item keeps its record until --approve names it.
+  Later runs list the evidence added, corrected or removed since, the items that cite it, and the
+  reviewed items that changed since their own record, with what changed.
+--approve ID,...: with --baseline, record these reviewed items again (the user approved them again).
 Requires PyYAML only. build.py (sumidashi-docs) imports this file and runs Validator itself.
 """
 import argparse
@@ -24,7 +27,7 @@ try:
 except ImportError:  # pragma: no cover
     sys.exit("PyYAML is required: pip install pyyaml")
 
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 
 ID_PATTERNS = [
     ("STEP", r"^BF-\d{2,}-S\d{2,}$"),
@@ -150,10 +153,27 @@ def ev_source(ev_id):
     return f"S-{m.group(1)}" if m else None
 
 
+def digest(data):
+    return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
+
+
 def fingerprint(record):
     """A short hash of what an evidence record says, to notice corrections later."""
-    data = {k: record.get(k) for k in EV_FIELDS}
-    return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
+    return digest({k: record.get(k) for k in EV_FIELDS})
+
+
+def content_hash(value):
+    """A short hash of any YAML value, whatever the order of its mapping keys, to notice edits later."""
+    def canon(o):
+        if isinstance(o, dict):
+            return {str(k): canon(v) for k, v in o.items()}
+        if isinstance(o, (list, tuple)):
+            return [canon(v) for v in o]
+        return o
+    return digest(canon(value))
+
+
+NOT_MODEL = ("source", "evidence", "question", "step")   # kinds that are not approved as model items
 
 
 def prefix_of(value):
@@ -1384,35 +1404,132 @@ class Validator:
     def baseline_path(self):
         return self.root / "model" / "_baseline.yaml"
 
-    def write_baseline(self):
-        """Record the evidence the model rests on now (at a gate), to show later what changed since."""
+    def is_model_item(self, iid):
+        meta = self.items.get(iid)
+        return bool(meta) and meta["kind"] not in NOT_MODEL and isinstance(meta["item"], dict)
+
+    def status_of(self, iid):
+        return self.items[iid]["item"].get("status") if self.is_model_item(iid) else None
+
+    def file_loaded(self, label):
+        """Whether this run read that model file (a run at a lower stage does not read the later ones)."""
+        return isinstance(label, str) and label.startswith("model/") and self.data.get(label[len("model/"):]) is not None
+
+    def approval_record(self, iid, seed=None):
+        """What approving item iid approves: a hash per top-level field (status aside), per step for a flow
+        (steps are approved with their flow), and the fingerprint of every evidence record the item cites.
+        seed: fingerprints to record instead of the current ones (see write_baseline)."""
+        meta = self.items[iid]
+        item = meta["item"]
+        flow = meta["kind"] == "flow"
+        fields = {str(k): content_hash(v) for k, v in item.items() if k not in ("id", "status") and not (flow and k == "steps")}
+        rec = {"file": meta["file"], "fields": fields}
+        cited = set(self.cites(iid))
+        if flow:
+            steps = [s for s in as_list(item.get("steps")) if isinstance(s, dict)]
+            fields["steps"] = content_hash([s.get("id") for s in steps])   # which steps, in which order
+            rec["steps"] = {str(s.get("id")): content_hash({k: v for k, v in s.items() if k not in ("id", "status")})
+                            for s in steps}
+            for s in steps:
+                cited.update(x for x in walk_strings(s) if prefix_of(x) == "EV")
+        rec["fields"] = dict(sorted(fields.items()))
+        seed = seed or {}
+        rec["evidence"] = {e: seed.get(e) or (fingerprint(self.evidence[e]) if e in self.evidence else None)
+                           for e in sorted(cited)}
+        return rec
+
+    def approval_diff(self, iid, rec):
+        """How item iid differs from its approval record: the cited evidence that was corrected or removed,
+        the fields and, for a flow, the steps that changed. Only the non-empty ones."""
+        now = self.approval_record(iid)
+
+        def part(key):
+            return rec.get(key) if isinstance(rec.get(key), dict) else {}
+        old_ev, old_fields, old_steps = part("evidence"), part("fields"), part("steps")
+        ev = [e for e, fp in now["evidence"].items() if e in old_ev and old_ev[e] != fp]
+        fields = sorted(k for k in set(old_fields) | set(now["fields"]) if old_fields.get(k) != now["fields"].get(k))
+        steps = []
+        if "steps" in now:
+            steps = sorted(k for k in set(old_steps) | set(now["steps"]) if old_steps.get(k) != now["steps"].get(k))
+            if steps and "steps" in fields:
+                fields.remove("steps")   # named step by step instead
+        return {k: v for k, v in (("evidence", ev), ("fields", fields), ("steps", steps)) if v}
+
+    def approval_problems(self, ids):
+        """Why an ID given to --approve cannot be recorded: [(ID, message)]."""
+        out = []
+        for iid in ids:
+            meta = self.items.get(iid)
+            p = prefix_of(iid)
+            if meta and meta["kind"] == "step":
+                out.append((iid, f"手順はフローごと承認する（{iid.rsplit('-', 1)[0]} を指定する）"))
+            elif meta and not self.is_model_item(iid):
+                out.append((iid, "モデルの項目ではない"))
+            elif not meta and p in OWNER_STAGE and OWNER_STAGE[p] > self.stage:
+                out.append((iid, f"ステージ{OWNER_STAGE[p]}の項目（--stage {OWNER_STAGE[p]} 以上で実行する）"))
+            elif not meta:
+                out.append((iid, "存在しない"))
+            elif self.status_of(iid) != "reviewed":
+                out.append((iid, f"status が {self.status_of(iid)}（ユーザーが承認したら reviewed にしてから記録する）"))
+        return out
+
+    def write_baseline(self, approve=()):
+        """Record, after the user's approval at a gate, what the model was approved against: the evidence as a
+        whole, and a record per approved item. A reviewed item without a record gets one (first approval); an item
+        with a record keeps it until it is named in approve (approved again), so a change found since stays listed
+        whatever the stage of this run. Records of draft and retired items are kept, so that approving them again
+        shows what changed; the record of an item gone from a file this run read is dropped.
+        Returns (IDs recorded now, reviewed items that still differ from their record)."""
+        base = getattr(self, "_base", None) or {}
+        old = base.get("items")
+        # an older baseline has no records per item: record the evidence as it was then, so changes found since stay listed
+        seed = base.get("evidence") if base and old is None else None
+        records = {iid: rec for iid, rec in (old or {}).items()
+                   if isinstance(iid, str) and isinstance(rec, dict)
+                   and (self.is_model_item(iid) or not self.file_loaded(rec.get("file")))}
+        recorded = []
+        for iid in self.items:
+            if self.is_model_item(iid) and (iid in approve or (iid not in records and self.status_of(iid) == "reviewed")):
+                records[iid] = self.approval_record(iid, None if iid in approve else seed)
+                recorded.append(iid)
         data = {"validator_version": VERSION, "stage": self.stage,
-                "evidence": {k: fingerprint(self.evidence[k]) for k in sorted(self.evidence)}}
+                "evidence": {k: fingerprint(self.evidence[k]) for k in sorted(self.evidence)},
+                "items": {k: records[k] for k in sorted(records)}}
         with self.baseline_path().open("w", encoding="utf-8", newline="\n") as fh:
-            fh.write("# validate.py --baseline: the evidence the model was last reviewed against. Do not edit.\n")
+            fh.write("# validate.py --baseline: what the user approved the model against (the evidence, and a record per approved item). Do not edit.\n")
             yaml.safe_dump(data, fh, allow_unicode=True, sort_keys=False)
+        pending = [i for i in sorted(records) if self.status_of(i) == "reviewed" and self.approval_diff(i, records[i])]
+        return sorted(recorded), pending
 
     def compare_baseline(self):
+        """Compare with model/_baseline.yaml: the evidence added, corrected or removed since the last --baseline
+        (at any stage), and every reviewed item with its own approval record. A changed item stays listed until
+        --baseline --approve records it again, whatever other --baseline runs happen in between."""
+        self._base = None
         p = self.baseline_path()
         if not p.exists():
             return
         label = "model/_baseline.yaml"
         raw = self.load_yaml(p, label)
-        base = raw.get("evidence") if isinstance(raw, dict) else None
-        if not isinstance(base, dict):
+        raw = raw if isinstance(raw, dict) else {}
+        base = raw.get("evidence")
+        older = "items" not in raw   # written before records per item existed
+        records = {} if older else (raw.get("items") or {})
+        if not isinstance(base, dict) or not isinstance(records, dict):
             self.warn(label, None, "読めない（validate.py --baseline で記録し直す）")
             return
+        self._base = {"evidence": base, "items": None if older else records}
+        if older:
+            self.warn(label, None, "項目ごとの承認の記録がない古い形式。根拠の変化だけを比べる（次の --baseline から項目ごとに記録する）")
         now = {k: fingerprint(r) for k, r in self.evidence.items()}
         added = sorted(set(now) - set(base))
         removed = sorted(set(base) - set(now))
         changed = sorted(k for k in set(now) & set(base) if now[k] != base[k])
-        if not (added or removed or changed):
-            return
         touched = set(changed) | set(removed)
         new_src = sorted({ev_source(e) for e in added} - {None})
         direct, by_source = [], []
         for iid, meta in self.items.items():
-            if meta["kind"] in ("source", "evidence"):
+            if meta["kind"] in ("source", "evidence") or not (touched or new_src):
                 continue
             cited = set(self.cites(iid))
             if cited & touched:
@@ -1420,27 +1537,59 @@ class Validator:
             elif new_src and {ev_source(e) for e in cited} & set(new_src):
                 by_source.append(iid)
 
-        def status(iid):
-            meta = self.items.get(iid) or {}
-            if meta.get("kind") == "step":   # a step is reviewed with its flow
-                return (self.items.get(iid.rsplit("-", 1)[0]) or {}).get("item", {}).get("status")
-            return (meta.get("item") or {}).get("status")
-        rereview = sorted({iid.rsplit("-", 1)[0] if self.items[iid]["kind"] == "step" else iid
-                           for iid in direct + by_source if status(iid) == "reviewed"})
+        # a reviewed item with an approval record is compared with that record
+        detail, gone = {}, []
+        for iid, rec in records.items():
+            if not isinstance(rec, dict):
+                continue
+            if not self.is_model_item(iid):
+                if self.file_loaded(rec.get("file")):
+                    gone.append(iid)
+            elif self.status_of(iid) == "reviewed":
+                d = self.approval_diff(iid, rec)
+                if d:
+                    detail[iid] = d
+        # one without (approved before records per item, or not recorded since): with the evidence as a whole
+        in_direct = set(direct)
+        for iid in direct + by_source:
+            owner = iid.rsplit("-", 1)[0] if self.items[iid]["kind"] == "step" else iid   # a step is reviewed with its flow
+            if isinstance(records.get(owner), dict) or self.status_of(owner) != "reviewed":
+                continue
+            d = detail.setdefault(owner, {})
+            cited = set(self.cites(iid))
+            if iid in in_direct:
+                d["evidence"] = sorted(set(d.get("evidence", [])) | (cited & touched))
+            else:
+                d["sources"] = sorted(set(d.get("sources", [])) | ({ev_source(e) for e in cited} & set(new_src)))
+        rereview = sorted(detail)
+        if not (added or removed or changed or rereview or gone):
+            return
 
         def ids(xs):
             return ", ".join(xs[:15]) + (" ほか" if len(xs) > 15 else "")
-        self.warn(label, None, f"前回の基準から根拠が変わった（追加 {len(added)}・訂正 {len(changed)}・削除 {len(removed)} 件）: "
-                               + ids(added + changed + removed))
+
+        def why(iid):
+            d, ev = detail[iid], detail[iid].get("evidence", [])
+            parts = [f"{k} {'・'.join(v)}" for k, v in (
+                ("根拠の訂正", [e for e in ev if e in self.evidence]), ("根拠の削除", [e for e in ev if e not in self.evidence]),
+                ("根拠が追加された資料", d.get("sources")), ("変わった手順", d.get("steps")), ("変わった項目", d.get("fields"))) if v]
+            return f"{iid}（{'、'.join(parts)}）"
+        if added or changed or removed:
+            self.warn(label, None, f"前回の基準から根拠が変わった（追加 {len(added)}・訂正 {len(changed)}・削除 {len(removed)} 件）: "
+                                   + ids(added + changed + removed))
         if direct:
             self.warn(label, None, f"訂正・削除された根拠を引いている項目 {len(direct)} 件: {ids(sorted(direct))}")
         if by_source:
             self.warn(label, None, f"根拠が追加された資料（{', '.join(new_src)}）を引いている項目 {len(by_source)} 件: {ids(sorted(by_source))}")
         if rereview:
-            self.warn(label, None, f"承認済み（reviewed）のまま見直しが必要な項目 {len(rereview)} 件: {ids(rereview)}"
-                                   "（見直してユーザーの承認を得たら --baseline で記録し直す）")
+            self.warn(label, None, f"承認済み（reviewed）のまま見直しが必要な項目 {len(rereview)} 件: {ids([why(i) for i in rereview])}"
+                                   "（見直してユーザーの承認を得たら --baseline --approve ID で記録し直す）")
+        if gone:
+            self.warn(label, None, f"承認の記録があるのにファイルから消えた項目 {len(gone)} 件: {ids(sorted(gone))}"
+                                   "（ID は消さずに status: retired にする。次の --baseline で記録から外す）")
         self.evidence_changes = {"added": added, "changed": changed, "removed": removed, "sources_added_to": new_src,
-                                 "affected": sorted(direct), "affected_by_source": sorted(by_source), "rereview": rereview}
+                                 "affected": sorted(direct), "affected_by_source": sorted(by_source), "rereview": rereview,
+                                 "rereview_detail": {i: detail[i] for i in rereview}}
 
     # ---------- run ----------
     def run(self):
@@ -1548,8 +1697,13 @@ def main():
     ap.add_argument("root", nargs="?", default="sumidashi")
     ap.add_argument("--stage", type=int, default=7, choices=range(1, 8))
     ap.add_argument("--quiet", action="store_true", help="print errors only")
-    ap.add_argument("--baseline", action="store_true", help="record the evidence the model now rests on (at a gate)")
+    ap.add_argument("--baseline", action="store_true", help="record what the user approved at a gate (when there are no errors)")
+    ap.add_argument("--approve", action="append", default=[], metavar="ID[,ID...]",
+                    help="with --baseline: record these reviewed items again, after the user approved them again")
     args = ap.parse_args()
+    approve = sorted({x for a in args.approve for x in re.split(r"[,\s]+", a) if x})
+    if approve and not args.baseline:
+        ap.error("--approve は --baseline と一緒に使う")
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     except AttributeError:
@@ -1559,6 +1713,9 @@ def main():
         sys.exit(f"{root} がない")
     v = Validator(root, args.stage)
     v.run()
+    if args.baseline:
+        for iid, msg in v.approval_problems(approve):
+            v.err("--approve", iid, msg)
     for line in v.errors:
         print(line)
     if not args.quiet:
@@ -1567,10 +1724,14 @@ def main():
     v.write_report()
     if args.baseline:
         if v.errors:
-            print("エラーがあるので根拠の基準（model/_baseline.yaml）は記録しない")
+            print("エラーがあるので承認の基準（model/_baseline.yaml）は記録しない")
         else:
-            v.write_baseline()
-            print(f"根拠の基準を記録した: {root / 'model' / '_baseline.yaml'}（根拠 {len(v.evidence)} 件）")
+            recorded, pending = v.write_baseline(set(approve))
+            print(f"承認の基準を記録した: {root / 'model' / '_baseline.yaml'}（根拠 {len(v.evidence)} 件、"
+                  f"承認を記録した項目 {len(recorded)} 件" + (f"、うち再承認 {', '.join(approve)}）" if approve else "）"))
+            if pending:
+                print(f"見直し待ちのまま残した項目 {len(pending)} 件: {', '.join(pending)}"
+                      "（ユーザーの承認を得たら --baseline --approve ID で記録する）")
     print(f"stage {args.stage}: errors {len(v.errors)}, warnings {len(v.warnings)}")
     sys.exit(1 if v.errors else 0)
 
