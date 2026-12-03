@@ -691,7 +691,7 @@ class Site:
                                 for q in assumed_b], "hero-asks"))
         rereview = as_list((self.report.get("evidence_changes") or {}).get("rereview"))
         if rereview:
-            side += (f'<p class="hero-k{" hero-k2" if side else ""}">根拠が変わった承認済みの項目（見直してほしい）</p>'
+            side += (f'<p class="hero-k{" hero-k2" if side else ""}">承認後に根拠や内容が変わった項目（見直してほしい）</p>'
                      f'<p>{self.refs(rereview, False)}</p>')
         side = side or '<p class="hero-k">いま決めてほしいこと</p><p class="none">要回答の事項はない。</p>'
         B.append(f'<div class="hero"><div class="hero-main"><p class="hero-k">目的</p>'
@@ -1444,12 +1444,26 @@ class Site:
         ch = self.report.get("evidence_changes") or {}
         changed = ""
         if ch:
-            changed = (f'<h3>根拠が変わって見直す項目</h3><p>前回の承認のあと、根拠が追加 {len(as_list(ch.get("added")))}件・'
-                       f'訂正 {len(as_list(ch.get("changed")))}件・削除 {len(as_list(ch.get("removed")))}件変わった。</p>'
-                       + self.dl([("承認済みのまま見直しが必要", self.refs(ch.get("rereview"), empty="なし")),
-                                  ("訂正・削除された根拠を引く項目", self.refs(ch.get("affected"), False, empty="なし")),
-                                  ("根拠が追加された資料を引く項目", self.refs(ch.get("affected_by_source"), False, empty="なし")),
-                                  ("変わった根拠", self.evrefs(as_list(ch.get("changed")) + as_list(ch.get("added"))))]))
+            detail = ch.get("rereview_detail") if isinstance(ch.get("rereview_detail"), dict) else {}
+
+            def why(i):
+                """What changed in a reviewed item since the user approved it (validate.py compares it with its own record)."""
+                d = detail.get(i) if isinstance(detail.get(i), dict) else {}
+                parts = [p for p in (
+                    f'根拠 {self.evrefs(as_list(d.get("evidence")))} が訂正・削除された' if d.get("evidence") else "",
+                    f'根拠が追加された資料 {self.refs(d.get("sources"), False)}' if d.get("sources") else "",
+                    f'手順 {self.refs(d.get("steps"), False)} が変わった' if d.get("steps") else "",
+                    "項目 " + "・".join(f"<code>{esc(f)}</code>" for f in as_list(d.get("fields"))) + " が変わった" if d.get("fields") else "") if p]
+                return self.ref(i) + ("：" + "、".join(parts) if parts else "")
+            n = [len(as_list(ch.get(k))) for k in ("added", "changed", "removed")]
+            rows = [("承認済みのまま見直しが必要", self.ul([why(i) for i in as_list(ch.get("rereview"))]) or '<span class="none">なし</span>')]
+            if any(n):
+                rows += [("訂正・削除された根拠を引く項目", self.refs(ch.get("affected"), False, empty="なし")),
+                         ("根拠が追加された資料を引く項目", self.refs(ch.get("affected_by_source"), False, empty="なし")),
+                         ("変わった根拠", self.evrefs(as_list(ch.get("changed")) + as_list(ch.get("added"))))]
+            changed = ('<h3>承認後に変わって見直す項目</h3>'
+                       + (f'<p>前回の承認のあと、根拠が追加 {n[0]}件・訂正 {n[1]}件・削除 {n[2]}件変わった。</p>' if any(n) else "")
+                       + self.dl(rows))
         if pending:
             changed += '<h3>回答の反映待ち</h3>' + self.ul([f'{self.ref(qid)}：{self.refs(todo, False)}' for qid, todo in sorted(pending.items())])
         inner = (changed + '<h3>境界の確認が必要な集約</h3>' + (self.ul([self.ref(a["id"]) + f'　不変条件 {len(as_list(a.get("invariants")))}件' for a in aggs]) or '<p class="none">なし</p>')

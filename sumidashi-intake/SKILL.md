@@ -171,7 +171,7 @@ Present the summary and the blocking questions, then stop for the user's answer.
 
 ## Adding sources later
 
-New materials can arrive after modeling has started, and files already read can change (the check names them). Append new materials to the inventory with new `S-###` IDs (never renumber); read changed files again. Extract, update `_index.yaml` and `questions.yaml`, rerun the check and then `--record`. Existing IDs and records are never rewritten; corrections are new records, and the old one gets a note in its `statement`. Then run sumidashi-modeling's validator: with a baseline recorded at the last gate, it lists the evidence added, corrected or removed and the model items, approved ones included, that cite it. Tell the user which items the new evidence touches.
+New materials can arrive after modeling has started, and files already read can change (the check names them). Append new materials to the inventory with new `S-###` IDs (never renumber); read changed files again. Extract, update `_index.yaml` and `questions.yaml`, rerun the check and then `--record`. Existing IDs and records are never rewritten; corrections are new records, and the old one gets a note in its `statement`. Then run sumidashi-modeling's validator: with a baseline recorded at the last gate, it lists the evidence added, corrected or removed and the model items, approved ones included, that cite it. An approved item whose cited evidence was corrected or removed stays listed until the user approves it again at a modeling gate. Tell the user which items the new evidence touches.
 
 ## Quality bar
 

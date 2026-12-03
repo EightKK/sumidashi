@@ -29,6 +29,8 @@ Review the Japanese values in `model/*.yaml` that the request covers (all of the
 
 **Wording, not meaning.** This pass changes how things are said, never what is decided. Do not rename glossary terms, entity names or flow and function names, and do not change a definition's meaning, without asking the user: those were approved at modeling gates. List every edit to a `reviewed` item in `state.md` under 文言修正 so the reviewer can see them. An edit that would change meaning goes back to the user as a question.
 
+Rewording a `reviewed` item changes what the user approved, so when `model/_baseline.yaml` exists the validator lists it among the items to review again (変わった項目), and the site shows it on the top page and in the issues page. That is intended: the user confirms the new wording. At the end of the pass, tell the user which `reviewed` items you reworded (the 文言修正 list). After their OK, run `python sumidashi/tools/validate.py sumidashi --stage N --baseline --approve ID,ID` with those IDs, then build. Without their OK, build anyway and say that those items wait for their confirmation.
+
 Write in Japanese from the start. If you notice yourself composing an English sentence and converting it, stop and begin from what a Japanese engineer would say to a colleague.
 
 ### Register
