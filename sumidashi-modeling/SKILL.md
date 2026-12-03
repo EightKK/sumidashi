@@ -36,6 +36,24 @@ Every model item carries `id`, `basis`, `refs`, `rationale`, `status` (schema.md
 
 Assume the user is present. Treat them as absent only when the session is non-interactive (headless or scheduled run) or the user said in this conversation to proceed without checkpoints. A slow reply is not absence; when unsure, stop and ask.
 
+## Scope of the request
+
+Before writing anything, settle the **target stage**: the highest stage among the artifacts the user asked for. Record it in `state.md`.
+
+| Asked for | Target stage |
+|---|---|
+| システム概要, 用語集 | 1 or 2 |
+| 概念データモデル | 3 |
+| ドメインモデル | 4 |
+| ToBe業務フロー | 5 |
+| 機能一覧 | 6 |
+| オントロジー, コンピテンシー質問, or "the upstream design" / a whole design set | 7 |
+
+- Stages below the target are inputs, not extra work: entity names are glossary terms, so a conceptual data model needs stages 1 and 2. Keep them as small as the target needs.
+- Stop at the target stage. Do not create files of later stages unasked; when the target is reached, say what the next stages would add and offer them.
+- When files of later stages already exist, validate at the highest stage present, so that a change to an earlier file does not silently break them.
+- When unsure whether the user wants one artifact or the whole set, ask once.
+
 ## Stages and gates
 
 Work in this order; each stage feeds the next.
@@ -52,9 +70,17 @@ Work in this order; each stage feeds the next.
 
 After writing a stage, run `python sumidashi/tools/validate.py sumidashi --stage N` with N = that stage, and fix every error. References to IDs of later stages (a flow step naming `F-014` before functions exist) are reported as forward-reference warnings, not errors; they must resolve by stage 7.
 
-At each gate: run the validator, then show the user a short Japanese digest of what was decided, what is `proposed`, the warnings worth their attention, and the open questions. Wait for an actual user reply. Record approval in `state.md`, set the gate's items to `reviewed`, and turn any answers into `S-USER` evidence and `questions.yaml` updates. If the user is absent, continue and list unreviewed stages in `state.md`.
+At each gate: run the validator, then show the user a short Japanese digest of what was decided, what is `proposed`, the warnings worth their attention, and the open questions. Wait for an actual user reply. Record approval in `state.md`, set the gate's items to `reviewed`, and turn any answers into `S-USER` evidence and `questions.yaml` updates. Then run `python sumidashi/tools/validate.py sumidashi --stage N --baseline`: it records the evidence the approved model rests on, so later changes to the evidence can be traced to the items they touch. If the user is absent, continue and list unreviewed stages in `state.md` (and record no baseline).
 
 When a later stage exposes a flaw in an earlier one, fix the earlier file and rerun the validator for that stage. Never patch around it downstream.
+
+### Open questions and the items that depend on them
+
+When you design on an assumption or around an open question, list the model items that depend on it in that question's `affects` in `questions.yaml` (schema.md section 2). For a question marked `assumed`, `recommendation` states what the design proceeds on. When the answer arrives, revisit every item in `affects`, add the answer's `EV-USER-####` to its `refs`, and return changed items to `draft`; the validator lists the affected items that do not cite the answer yet.
+
+### When the evidence changes
+
+New or corrected evidence can arrive after a gate (sumidashi-intake, "Adding sources later"). Run the validator: with a baseline recorded, it lists the evidence added, corrected or removed since, the items that cite it, and the `reviewed` items among them. Revisit each listed item; if its meaning changes, return it to `draft`. Show the user the list at the next gate, and record a new baseline after their approval.
 
 ### 1. Overview
 
@@ -77,7 +103,7 @@ Conceptual level only: business things and how they relate. No physical tables, 
 
 - Classify each entity as `resource` (things that persist: 品目, 設備, 取引先) or `event` (things that happen at a point in time: 受注, 製造指図, 検査). Events have `occurs_at` and a relationship to at least one resource. A candidate that is hard to classify is usually two entities, or a state of another entity.
 - `name` equals its glossary term. List the business attributes under `attributes` (`key: true` for identifying ones), each with a one-sentence `description`; add `values` for code attributes (区分値) and an `example` where the format is not obvious. Attributes live here, not in the ontology, so that every property later traces to the conceptual model. Record `volume` (how many exist or occur) when evidence gives it.
-- Where the business cares about status, list `states` and the `transitions` between them with what triggers each (`by`: a function, an event, or a short Japanese phrase). Evidence of kind `state` belongs here.
+- Where the business cares about status, list `states` and the `transitions` between them with what triggers each (`by`: a function, an event, or a short Japanese phrase). Evidence of kind `state` belongs here. States without transitions get a warning and no state diagram: the site will not guess which state follows which.
 - Prefer recording a new event over updating an attribute in place when the business cares about history (状態変更, 数量訂正).
 - Relationships read 「from は to を verb」. `optional.from: true` means a `from` instance may exist with no related `to`; `optional.to` is the reverse. Decide both sides; the ER diagram needs them.
 - Resolve N:M with a named association entity when the association has its own attributes.
@@ -100,8 +126,8 @@ One flow per business outcome, written as swimlane data. See schema.md for every
 - Lanes are actors, external systems or `SYS` (the new system). Every step in an actor lane says `via: system | manual | paper`; this is how a reader sees which person steps use the system.
 - `start` names the first step. Every step has `next`, or `end: true` if the flow ends there. Decisions branch with `{when, to}`.
 - Link flows through events: when a flow starts because another flow raised an event, set `trigger_event`.
-- `new` and `changed` steps point to the pain evidence they resolve (`resolves`). `changed` and `kept` steps cite the as-is evidence they are compared with (`as_is_refs`). For a renewal, this is the as-is baseline: without it, `kept` and `changed` are unverifiable claims.
-- Keep a flow to roughly 7-15 steps; split by outcome when longer. Cover exception paths that evidence mentions (取消, 差戻し, 不良): a send-back is a `next` to an earlier step, and the site draws it as a loop.
+- `new` and `changed` steps point to the pain evidence they resolve (`resolves`). `changed` and `kept` steps cite the as-is evidence they are compared with (`as_is_refs`); it must be `as-is` or `mixed` evidence, never `to-be`. For a renewal, this is the as-is baseline: without it, `kept` and `changed` are unverifiable claims.
+- Keep a flow to roughly 7-15 steps; split by outcome when longer. Cover exception paths that evidence mentions (取消, 差戻し, 不良): a send-back is a `next` to an earlier step, and the site draws it as a loop. Every step must be able to reach an `end: true` step, so a send-back loop needs a branch that leaves it.
 - Give each step a short `description` when the action alone does not say what happens (what is checked, what is decided, what is handed over), and the flow a `frequency`. These are what make the flow in the documents readable to the people who do the work.
 - Put removed steps in `removed_steps` with the reason and their as-is evidence, so readers see what disappears.
 
@@ -119,12 +145,12 @@ Derive functions from flow steps, not from imagination: collect the steps that t
 A lightweight, property-graph ontology in the manner of object, link and action types. It is the operational view of the same model, so derive it; do not model a second time.
 
 - Object types come from entities; each property names the entity `attribute` it comes from, or is a `reference` to another object type. A status property uses `from_states: true` so its values stay equal to the entity's states.
-- Link types come from relationships and must match their direction.
+- Link types come from relationships and must match their direction and multiplicity (`cardinality`).
 - Action types come from functions. Every function whose `entities` has C, U or D gets at least one action type; a function the system runs by itself gets `actors: []`. Take `effects` from that CRUD (C → `create`, U → `modify`, D → `delete`) instead of writing them by hand, and add only what the CRUD cannot tell: name, actors, parameters, preconditions and the events raised. When one function has several actions (approve and send back), split its CRUD between them so that together they cover all of it.
 - `api_name`: PascalCase for object types, camelCase for properties and actions, unique.
 - Add taxonomy (`is_a`) only where evidence shows real subtypes.
 
-Write `cq.yaml` before finalizing: 10-30 questions real users would ask of the data, taken from goals, pains, screens and reports in evidence. For each, write the `path` of object and link types that answers it. A question with no path is a hole in the model: fix the model, or set `answerable: false` with the `reason` and a `question_ref` to a new entry in `questions.yaml`. Unanswerable questions are valuable output, not failures to hide.
+Write `cq.yaml` before finalizing: 10-30 questions real users would ask of the data, taken from goals, pains, screens and reports in evidence. For each, write the `path` of object and link types that answers it, and an `answer`: the properties that hold the answer (`OT-xxx.プロパティ名`), the `filters` that narrow it (`{property, condition}`) and, where it helps the reviewer, the `expected` answer. A connected path only proves the objects can be reached; the answer properties prove the value itself is in the model (a question about 在庫数量 needs the property, not just the object type). A question with no path, or whose answer has no property to come from, is a hole in the model: fix the model, or set `answerable: false` with the `reason` and a `question_ref` to a new entry in `questions.yaml`. Unanswerable questions are valuable output, not failures to hide.
 
 Then read the cross-checks the validator prints, because each points at a different layer:
 
@@ -134,7 +160,7 @@ Then read the cross-checks the validator prints, because each points at a differ
 
 ## Validator
 
-`sumidashi/tools/validate.py` (from this skill; Python with PyYAML). It prints one line per problem (`ERROR` or `WARN`, file, ID, message), exits 1 on errors, and writes `model/_report.yaml` for sumidashi-docs. schema.md section 6 lists every rule.
+`sumidashi/tools/validate.py` (from this skill; Python with PyYAML). It prints one line per problem (`ERROR` or `WARN`, file, ID, message), exits 1 on errors, and writes `model/_report.yaml` for sumidashi-docs. schema.md section 6 lists every rule. It checks the types first (an ID written as a list, a step written as text, an empty element in `refs`) and reports each with file, item and field, so a malformed file never ends in a traceback.
 
 - Errors are fixed, never suppressed.
 - Warnings are triaged: fix them, or tell the user why they stand (a single-source item the user confirmed, an entity read only by a supporting function).
@@ -142,4 +168,4 @@ Then read the cross-checks the validator prints, because each points at a differ
 
 ## Finishing
 
-Run the validator at `--stage 7` with zero errors. Update `state.md` with stage status, gate approvals and remaining open questions. Tell the user in Japanese, briefly: item counts per artifact, share of `grounded` / `inferred` / `proposed`, unanswerable competency questions, aggregates awaiting review, and open questions. Then offer sumidashi-docs for the HTML site.
+Run the validator at the target stage (stage 7 for a whole design set) with zero errors. Update `state.md` with stage status, gate approvals and remaining open questions. Tell the user in Japanese, briefly: item counts per artifact, share of `grounded` / `inferred` / `proposed`, unanswerable competency questions, aggregates awaiting review, and open questions. When the target was below stage 7, say what the next stages would add. Then offer sumidashi-docs for the HTML site.

@@ -7,6 +7,7 @@ Conventions:
 - Keys, IDs and enum values are ASCII. Human-readable values are Japanese.
 - **R** = required, **O** = optional, **C** = conditionally required (condition stated).
 - `[X]` = list of X. `ID(P)` = an existing ID with prefix `P`.
+- IDs, ID references, keys and enum values are strings; lists of IDs contain only non-empty strings. A value of the wrong type (a list where an ID belongs, text where a mapping belongs, `null` inside `refs`) is an error that names the file, the item and the field.
 - IDs are never reused and never renumbered. To drop an item, set `status: retired` and keep it.
 - Quote any string in a flow-style list (`[...]`) that contains a comma, colon or `#`: `[製造指図は月に約1,200件発行される]` silently becomes two items, 「製造指図は月に約1」 and 「200件発行される」. Block-style lists (`- ...`) are safer for prose.
 
@@ -65,7 +66,13 @@ Evidence IDs carry their source number (`EV-007-0041` belongs to `S-007`), so pa
 | `version_of` | O | `ID(S)`: another version of the same document |
 | `superseded_by` | O | `ID(S)`: a newer version exists; evidence from this source loses conflicts against it |
 | `members` | O | `[path]` when one source groups many files (a code module, a folder of forms) |
-| `sensitivity` | O | `normal` (default) `restricted`: restricted sources are listed but their quotes are left out of the HTML |
+| `sensitivity` | O | `normal` (default) `restricted`: restricted sources are listed but their quotes are left out of the HTML; a `--share` build shows only their IDs. A source `derived_from` or `version_of` a restricted source is treated as restricted too (warning when it is not marked) |
+
+An `extracted` source has at least one evidence record; a source with nothing worth recording is `skipped` with its reason.
+
+### `sources/_fingerprints.yaml` — written by `check_intake.py --record`
+
+Map `ID(S)` → `{sha256, files}` for every extracted source whose `path` (or `members`) is a local file or folder, relative to the project root. Later runs warn when a recorded file changed or disappeared. Not edited by hand.
 
 ### `evidence/S-###.yaml` — list of evidence records, one file per source
 
@@ -93,7 +100,7 @@ Keys: `term_clusters` (`[{terms: [..], note, evidence: [EV]}]`), `entity_candida
 | `topic` | R | short Japanese label |
 | `detail` | R | Japanese |
 | `evidence` | O | `[ID(EV)]` |
-| `recommendation` | C | required for `conflict` and `assumption` |
+| `recommendation` | C | required for `conflict` and `assumption`, and for any item with `status: assumed`, where it is what the design proceeds on |
 | `ask` | C | required for `question` and `conflict`: one question answerable in a sentence |
 | `severity` | R | `blocking` `expected` |
 | `status` | R | `open` `answered` `assumed` `closed` |
@@ -102,6 +109,7 @@ Keys: `term_clusters` (`[{terms: [..], note, evidence: [EV]}]`), `entity_candida
 | `answered_at` | C | required when `answered`: `YYYY-MM-DD` |
 | `answer_evidence` | C | required when `answered`: `ID(EV)` in `S-USER`, so model items can cite the answer |
 | `cq` | O | `ID(CQ)` when the item comes from an unanswerable competency question |
+| `affects` | O | `[ID]` of model items (any prefix from `PR` to `CQ`, flow steps included) that depend on this item: designed on its recommendation, or waiting for its answer. Once `answered`, each of them is expected to cite `answer_evidence` (warning when one does not); an `assumed` item without `affects` is a warning from stage 3 |
 
 ## 3. Common model fields
 
@@ -111,7 +119,7 @@ Every model item (everything with an ID in section 4, except flow steps) carries
 |---|---|---|
 | `id` | R | see section 1 |
 | `basis` | R | `grounded` (evidence states it) `inferred` (reading of evidence) `proposed` (design decision) |
-| `refs` | C | `[ID(EV)]`; required and non-empty unless `basis: proposed` |
+| `refs` | C | `[ID(EV)]`; required and non-empty unless `basis: proposed`; empty elements (`null`, `""`) are errors and do not count |
 | `rationale` | C | required when `basis: proposed`; one Japanese sentence |
 | `status` | R | `draft` `reviewed` `retired` |
 
@@ -174,8 +182,9 @@ entities:
     occurs_at: 発行日時         # C: required for event; must be an attribute name
     volume: 月に約1,200件        # O: how many exist or occur (規模)
     states: [発行済, 着手, 完了, 取消]   # O
-    transitions:               # O; from/to must be in states; from: null = initial
+    transitions:               # O, expected with states; from/to must be in states; from: null = initial
       - {from: null, to: 発行済, by: F-015}   # by: ID(F) or ID(DE) or Japanese text
+      # states without transitions: warning; the site lists the states and draws no state diagram
     basis: grounded
     refs: [...]
     status: draft
@@ -248,7 +257,7 @@ policies:
       end: false                  # O: true marks a final step (and then next is forbidden)
       change: new                 # R: new | changed | kept
       resolves: [EV-002-0033]     # O: pain evidence this step addresses
-      as_is_refs: [EV-007-0041]   # C: expected for changed and kept (warning when missing)
+      as_is_refs: [EV-007-0041]   # C: expected for changed and kept (warning when missing); as-is or mixed evidence only
     - id: BF-03-S02
       lane: AC-02
       type: decision
@@ -264,7 +273,7 @@ policies:
   ...common
 ```
 
-`next` is either a list of step IDs or a list of `{when, to}`; a `decision` step uses `{when, to}` with at least two branches.
+`next` is either a list of step IDs or a list of `{when, to}`; a `decision` step uses `{when, to}` with at least two branches. Every step is reachable from `start` and can reach a step with `end: true`; a send-back loop is fine as long as one of its branches leaves it. `as_is_refs` (of steps and of `removed_steps`) cite evidence whose `tense` is `as-is` or `mixed`: `to-be` is an error, `unknown` a warning.
 
 ### `model/functions.yaml` (stage 6) — list
 
@@ -325,7 +334,7 @@ action_types:
 - Property `api_name`: camelCase, unique within the object type.
 - `attribute` (O) names the entity attribute the property comes from. Properties without `attribute` (other than `reference`) produce a warning: attributes belong in `concepts.yaml`.
 - `from_states: true` requires `values` to equal the entity's `states` exactly.
-- A link type's `from`/`to` object types must be the object types of the relationship's `from`/`to` entities.
+- A link type's `from`/`to` object types must be the object types of the relationship's `from`/`to` entities, and its `cardinality` must equal the relationship's.
 
 ### `model/cq.yaml` (stage 7) — list
 
@@ -335,20 +344,29 @@ action_types:
   goals: [G-03]
   path: [OT-009, LT-021, OT-005]   # alternating OT, LT, OT, ...; empty when unanswerable
   answerable: true
+  answer:                          # expected when answerable (warning when missing)
+    properties: [OT-005.指図番号]   # R in answer: the properties that hold the answer, OT-xxx.<property name or api_name>
+    filters:                       # O: conditions that narrow the objects
+      - {property: OT-009.ロット番号, condition: 調べたいロットの番号}
+    expected: 製造指図が1件         # O: what a right answer looks like
   reason: ...                      # C: required when answerable is false
   question_ref: Q-031              # C: required when answerable is false
   ...common
 ```
 
-A path is connected when each link type joins the object types on either side of it (either direction).
+A path is connected when each link type joins the object types on either side of it (either direction). Every property in `answer` (`properties` and `filters`) belongs to an object type on the path and exists in that type's `properties`; so a question is answerable only when the value itself is in the model, not just the object that would hold it.
 
 ### `model/narrative.yaml` (docs) — prose only
 
 `pages: {index: .., actors: .., changes: .., glossary: .., data-model: .., domain-model: .., ontology: .., flows: .., functions: .., traceability: .., issues: .., sources: ..}`: one lead paragraph per page, shown under the page title. Background, purpose and principles live in `overview.yaml` only; do not repeat them here.
 
-### `model/_report.yaml` — written by the validator
+### `model/_report.yaml` — written by the validator (and by `build.py`, which runs it)
 
-`stage`, `errors`, `warnings` (list of strings), `counts` (per artifact), `basis` (counts), `status` (counts), `unanswerable_cq` ([ID]), `aggregates_review_required` ([ID]).
+`stage`, `errors`, `warnings` (list of strings), `counts` (per artifact), `basis` (counts), `status` (counts), `unanswerable_cq` ([ID]), `aggregates_review_required` ([ID]), `evidence_changes` (empty, or `added`, `changed`, `removed` [ID(EV)], `sources_added_to` [ID(S)], `affected` and `affected_by_source` [ID] of items citing changed evidence or evidence of a source that gained records, `rereview` [ID] of the `reviewed` items among them, flow steps counted as their flow).
+
+### `model/_baseline.yaml` — written by `validate.py --baseline`
+
+The evidence the model was last approved against: `evidence` maps every `ID(EV)` to a short hash of its `source`, `locator`, `kind`, `statement`, `quote`, `tense` and `confidence`. Recorded at each gate after the user's approval, and only when the validation has no errors. While it exists, every run compares the evidence with it and fills `evidence_changes`. Not edited by hand.
 
 ## 5. Stages and forward references
 
@@ -368,16 +386,16 @@ A path is connected when each link type joins the object types on either side of
 
 Errors (exit 1):
 
-- YAML parse failure; duplicate ID anywhere; ID not matching its regex; missing required or conditionally required field; value outside its enum.
+- YAML parse failure; empty model file; value of the wrong type (see Conventions); duplicate ID anywhere; ID not matching its regex; missing required or conditionally required field; value outside its enum.
 - Reference to an ID that does not exist, or to a `retired` item from a live item.
-- `basis` other than `proposed` with empty `refs`; `proposed` without `rationale`.
+- `basis` other than `proposed` with empty `refs` (empty elements do not count); `proposed` without `rationale`.
 - Glossary: `reading` not hiragana; same `term` twice without distinct `qualifier`s; alias equal to another entry's term.
 - Entity `name` differs from its term; `event` without `occurs_at` in its attributes or without a relationship to a `resource`; transition state not in `states`.
 - Entity in zero or several contexts (from stage 4); aggregate without invariants.
-- Flow: `start` missing; step lane not in `lanes`; `next` target outside the flow; step unreachable from `start`; step with neither `next` nor `end: true`; step with both; decision with fewer than two branches; AC-lane step without `via`; system step without `function` (from stage 6).
+- Flow: `start` missing; step lane not in `lanes`; `next` target outside the flow; step unreachable from `start`; no step with `end: true`; step that cannot reach any `end: true` step; step with neither `next` nor `end: true`; step with both; decision with fewer than two branches; AC-lane step without `via`; system step without `function` (from stage 6); `as_is_refs` citing `to-be` evidence.
 - Function: no steps and not `supporting`; `supporting` without reason; `steps` and step `function` disagree; `entities` missing an entity its steps read or write; `proposed` without `goals`. Warning: an entity that no function creates (C).
-- Ontology: object type without `entity`; link type without `relationship` or not matching it; `api_name` format or uniqueness; enum without `values`; reference without `target`; `from_states` values differ from entity states; competency question path not connected; `answerable: false` without `reason` and `question_ref`. Warnings: a write in a function's CRUD (C, U, D) missing from the effects of its action types; a function that writes but has no action type; an effect the function's CRUD does not have; an object type that no answerable question's path reaches.
-- Questions: `answered` without `answer`, `answered_by`, `answered_at`, `answer_evidence`.
+- Ontology: object type without `entity`; link type without `relationship` or not matching its direction or `cardinality`; `api_name` format or uniqueness; enum without `values`; reference without `target`; `from_states` values differ from entity states; competency question path not connected; `answer` without `properties`, or with a property that is not `OT-xxx.name`, whose object type is not on the path or that the type does not have; a filter without `property` and `condition`; `answerable: false` without `reason` and `question_ref`. Warnings: a write in a function's CRUD (C, U, D) missing from the effects of its action types; a function that writes but has no action type; an effect the function's CRUD does not have; an object type that no answerable question's path reaches; an answerable question without `answer`.
+- Questions: `answered` without `answer`, `answered_by`, `answered_at`, `answer_evidence`; `assumed` without `recommendation`; `affects` naming an item that does not exist.
 
 Warnings (printed, exit 0):
 
@@ -387,4 +405,6 @@ Warnings (printed, exit 0):
 - Entity with no relationships; context with one entity; flow over 15 steps.
 - `changed`/`new` step without `resolves`; `changed`/`kept` step without `as_is_refs`.
 - Item whose `refs` rest on a single original source (sources linked by `derived_from` or `version_of` count as one).
-- Property without `attribute`; aggregate with `review: required`.
+- Property without `attribute`; aggregate with `review: required`; entity with `states` but no `transitions`; `as_is_refs` citing evidence of `unknown` tense.
+- Questions (from stage 3): `assumed` item without `affects`; `answered` item whose `affects` include items that do not cite its `answer_evidence`.
+- Evidence changed since `model/_baseline.yaml`: what was added, corrected or removed, the items that cite it, the items citing a source that gained records, and the `reviewed` items among them.

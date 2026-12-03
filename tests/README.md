@@ -8,14 +8,16 @@ Requires Python 3 and PyYAML (tested with Python 3.11, PyYAML 6.0). The browser 
 
 | Check | What it proves |
 |---|---|
-| intake check `--final` | The sample evidence base meets the intake schema |
+| intake check `--final` | The sample evidence base meets the intake schema; an extracted source without records is an error; wrong types give one diagnostic each (no traceback); a source derived from a restricted one is flagged |
+| intake `--record` | Fingerprints of the extracted sources are stored; a later run names the files that changed or disappeared |
 | validate stages 1-7 | Staged validation passes, with later-stage references as warnings only |
-| 35 mutations | Each validator rule fires on a deliberately broken copy (and the alias rule stays quiet inside a longer preferred term) |
-| build | Link check clean (including duplicate ids), byte-deterministic output, BOM CSV, escaped source text, restricted quotes withheld |
+| 56 mutations | Each validator rule fires on a deliberately broken copy (and the alias rule stays quiet inside a longer preferred term), and no mutation ends in a traceback. They include empty elements in `refs`, `as_is_refs` citing to-be evidence, a send-back loop with no way out, link-type multiplicity, values of the wrong type, competency-question answers and the items that depend on questions |
+| validate `--baseline` | Corrected and added evidence is traced to the items that cite it and the reviewed ones among them, shown on the site; no baseline is recorded while there are errors |
+| build | Validation first (a broken model is not built and the old site stays), link check clean (including duplicate ids), byte-deterministic output, BOM CSV, escaped source text, states without transitions drawn without guessed arrows, a stage-4 model and `--stage`, `--link-sources` resolved from the project root wherever the build runs (a missing file fails and keeps the old site), restricted quotes withheld (derived sources included), `--share` leaving only IDs of restricted sources and refused with `--link-sources` |
 | diagrams | Every page carries the expected SVG diagrams (context, swimlanes, ER per context, state diagrams, context map, event flow, ontology, trace), every SVG is well-formed XML, the send-back branch is drawn as a loop, and a stress copy with markup-hostile labels (`"#;[]{}<b>%%-->:`), a 31-entity context and a 17-node ontology still builds cleanly |
-| browser | Opened from `file://` in headless Chromium, the scripts initialise without errors and every diagram gets its viewer (zoom, pan, fullscreen, save) |
+| browser | Opened from `file://` in headless Chromium, the scripts initialise without errors and every diagram gets its viewer (zoom, pan, fullscreen, save). A failure shows the browser's exit code and stderr. When the browser returns nothing even for a blank page (a sandbox or policy that stops it), the checks are skipped with that diagnosis instead of failing |
 
-`sample-project/sumidashi/` is a small but complete workspace (生産指示システム: 4 sources plus `S-USER`, 25 evidence records, 3 flows including an approval loop and an exception flow, all seven model files with the optional detail fields). Use it as the reference example of every file format, and extend it together with `run_tests.py` when the schema changes.
+`sample-project/sumidashi/` is a small but complete workspace (生産指示システム: 4 sources plus `S-USER`, 25 evidence records, 3 flows including an approval loop and an exception flow, all seven model files with the optional detail fields, competency questions with their answers, and open questions with the items that depend on them). Use it as the reference example of every file format, and extend it together with `run_tests.py` when the schema changes.
 
 To look at the generated site:
 

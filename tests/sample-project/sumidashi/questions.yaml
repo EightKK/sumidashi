@@ -11,6 +11,7 @@
   answered_by: 生産管理課長
   answered_at: 2026-11-20
   answer_evidence: EV-USER-0001
+  affects: [E-004, R-004, AG-02]
 - id: Q-002
   type: question
   topic: 検査結果の記録
@@ -27,6 +28,7 @@
   recommendation: 受注なしの製造指図を認める
   severity: expected
   status: assumed
+  affects: [R-003, T-009]
 - id: Q-004
   type: question
   topic: 着手済み製造指図の取消
@@ -36,3 +38,4 @@
   ask: 着手済みの製造指図は、受注が取り消されても生産管理担当の判断で継続してよいですか
   severity: blocking
   status: open
+  affects: [F-009, PL-02]

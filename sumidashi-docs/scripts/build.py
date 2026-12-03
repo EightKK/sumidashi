@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
 """Build the sumidashi HTML site from sumidashi/model/*.yaml.
 
-Usage: python build.py [SUMIDASHI_DIR] [--date YYYY-MM-DD] [--redact-quotes] [--link-sources]
+Usage: python build.py [SUMIDASHI_DIR] [--stage N] [--date YYYY-MM-DD] [--redact-quotes] [--share] [--link-sources]
 
+- Validates first, with validate.py (next to this file, or in the sumidashi-modeling skill beside
+  this one), up to --stage or else the last stage whose files exist. Any validation error: no build.
 - Every page is static HTML and every diagram is static SVG drawn by diagrams.py, so the site
   reads, prints and searches (Ctrl+F) without JavaScript. site.js adds search, hover cards,
   filters, sorting, diagram zoom/pan/fullscreen and highlighting.
 - Works from file:// and offline; no external libraries.
-- Output: SUMIDASHI_DIR/site/ (pages, assets/, exports/, _lint.txt, _lint_text.md)
-- Exit code 1 when the internal link check fails (missing anchors or duplicate ids).
+- Output: SUMIDASHI_DIR/site/ (pages, assets/, exports/, _lint.txt, _lint_text.md). The site is
+  written to site.new/ and replaces site/ only after the link check passes; on failure site/ is
+  left as it was and the failed output stays in site.new/ for a look.
+- Exit code 1 on validation errors, broken links, duplicate ids or (with --link-sources) missing source files.
+- --share: for a site that leaves the team. Withholds every quote and, for restricted sources and
+  the sources derived from them, everything but their IDs.
 - Deterministic: the same YAML and the same --date give byte-identical output.
 Requires PyYAML only. diagrams.py must sit next to this file.
 """
@@ -16,6 +22,7 @@ import argparse
 import csv
 import datetime as dt
 import html
+import importlib.util
 import io
 import json
 import os
@@ -34,7 +41,27 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import diagrams as D  # noqa: E402
 
-VERSION = "3.0.0"
+VERSION = "3.1.0"
+VALIDATOR_MIN = (2, 1, 0)
+STAGE_OF = {"overview.yaml": 1, "glossary.yaml": 2, "concepts.yaml": 3, "domain.yaml": 4, "flows.yaml": 5,
+            "functions.yaml": 6, "ontology.yaml": 7, "cq.yaml": 7}
+STAGE_NAME = {1: "システム概要", 2: "用語集", 3: "概念データモデル", 4: "ドメインモデル", 5: "業務フロー", 6: "機能一覧", 7: "オントロジー"}
+PAGE_STAGE = {"glossary.html": 2, "data-model.html": 3, "domain-model.html": 4, "flows.html": 5, "changes.html": 5,
+              "functions.html": 6, "ontology.html": 7}
+
+
+def load_validator():
+    """validate.py from sumidashi-modeling: copied next to this file, or in the skill beside this one."""
+    for p in (HERE / "validate.py", HERE.parent.parent / "sumidashi-modeling" / "scripts" / "validate.py"):
+        if p.exists():
+            spec = importlib.util.spec_from_file_location("sumidashi_validate", p)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            have = tuple(int(x) for x in re.findall(r"\d+", getattr(mod, "VERSION", "0"))[:3])
+            if have < VALIDATOR_MIN or not hasattr(mod, "highest_stage"):
+                sys.exit(f"{p} が古い（{getattr(mod, 'VERSION', '?')}）。sumidashi-modeling の scripts/validate.py をコピーし直す")
+            return mod
+    sys.exit("validate.py が見つからない。sumidashi-modeling の scripts/validate.py を build.py の隣にコピーする")
 
 NAV = [
     ("概要", [("index.html", "システム概要"), ("actors.html", "利用者別ビュー"), ("changes.html", "変わること")]),
@@ -136,7 +163,12 @@ def pct(a, b):
 class Site:
     def __init__(self, root: Path, args):
         self.root, self.args = root, args
-        self.out = root / "site"
+        self.final = root / "site"       # replaced only after the link check passes
+        self.out = root / "site.new"     # where this build writes
+        self.share = bool(getattr(args, "share", False))
+        self.redact = bool(args.redact_quotes) or self.share
+        self.stage = 7
+        self.report = {}
         self.items = {}
         self.back = defaultdict(set)
         self.texts = []
@@ -144,6 +176,9 @@ class Site:
 
     # ================================================================ loading
     def y(self, rel, default=None):
+        name = rel.split("/")[-1]
+        if rel.startswith("model/") and STAGE_OF.get(name, 0) > self.stage:
+            return default   # a later stage than the one validated: left out of this build
         p = self.root / rel
         if not p.exists():
             return default
@@ -166,7 +201,6 @@ class Site:
         self.ots, self.lts, self.ats = as_list(o.get("object_types")), as_list(o.get("link_types")), as_list(o.get("action_types"))
         self.cqs = as_list(self.y("model/cq.yaml", []))
         self.narr = (self.y("model/narrative.yaml", {}) or {}).get("pages", {}) or {}
-        self.report = self.y("model/_report.yaml", {}) or {}
         self.questions = as_list(self.y("questions.yaml", []))
         self.sources = as_list(self.y("sources/index.yaml", []))
         self.evidence = defaultdict(list)
@@ -218,7 +252,15 @@ class Site:
                     self.back[ref].add(iid)
         # derived indexes
         self.ent_ctx = {e: c.get("id") for c in self.ctxs for e in as_list(c.get("entities"))}
-        self.restricted = {s.get("id") for s in self.sources if s.get("sensitivity") == "restricted"}
+        # restricted sources, and every source derived from one or a version of one
+        by_id = {s.get("id"): s for s in self.sources}
+
+        def withheld(sid, depth=0):
+            s = by_id.get(sid) or {}
+            if s.get("sensitivity") == "restricted":
+                return True
+            return any(s.get(f) and s[f] != sid and depth < 20 and withheld(s[f], depth + 1) for f in ("derived_from", "version_of"))
+        self.restricted = {sid for sid in by_id if withheld(sid)}
         self.flow_of = {}
         self.lane_steps = defaultdict(list)
         self.fn_steps = defaultdict(list)
@@ -291,10 +333,20 @@ class Site:
         return text
 
     # ================================================================ small html helpers
+    def source_of(self, i):
+        kind, it = self.items.get(i, (None, {}))
+        return i if kind == "source" else it.get("source") if kind == "evidence" else None
+
+    def secret(self, i):
+        """In a --share build, a restricted source or one of its evidence records: only its ID is shown."""
+        return self.share and self.source_of(i) in self.restricted
+
     def name_of(self, i):
         if i == "SYS":
             return self.system
         kind, it = self.items.get(i, (None, {}))
+        if self.secret(i):
+            return None
         if kind == "term":
             return f"{it.get('term')}（{it['qualifier']}）" if it.get("qualifier") else it.get("term")
         if kind == "step":
@@ -330,6 +382,13 @@ class Site:
             return f'<span class="none">{esc(empty)}</span>'
         return '<span class="refs">' + "".join(self.ref(i, show_name) for i in ids) + "</span>"
 
+    def prop_ref(self, ref):
+        """OT-005.数量 as the object type chip and the property name."""
+        m = re.match(r"^(OT-\d{3,})\.(.+)$", str(ref or ""))
+        if not m:
+            return esc(ref)
+        return f'{self.ref(m.group(1))}の<b>{esc(m.group(2))}</b>'
+
     def evref(self, e):
         h = self.href(e)
         if not h:
@@ -346,6 +405,10 @@ class Site:
             r = self.items.get(e, (None, {}))[1]
             if not r:
                 out.append(f"<li>{self.evref(e)}</li>")
+                continue
+            if self.secret(e):
+                out.append(f'<li><p class="muted">非公開の資料にある根拠。内容は伏せている。</p><cite>{self.evref(e)}'
+                           f'<span>{esc(L["tense"].get(r.get("tense"), ""))}</span></cite></li>')
                 continue
             src = self.items.get(r.get("source"), (None, {}))[1]
             out.append(f'<li><p>{esc(r.get("statement"))}</p><cite>{self.evref(e)}'
@@ -504,7 +567,7 @@ class Site:
 <aside class="side" id="side">
 <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">設</span><span class="brand-text"><span class="brand-name">{esc(self.system)}</span><span class="brand-sub">設計ドキュメント</span></span></a>
 <nav class="nav" aria-label="ページ">{"".join(nav)}</nav>
-<div class="side-foot"><p>根拠の内訳</p>{side_basis}<p class="build">ビルド {esc(self.date)}</p></div>
+<div class="side-foot"><p>根拠の内訳</p>{side_basis}<p class="build">ビルド {esc(self.date)}</p>{'<p class="build">共有用：引用と非公開資料の内容を伏せている</p>' if self.share else ''}</div>
 </aside>
 <div class="main">
 <header class="top">
@@ -552,6 +615,9 @@ class Site:
         }
 
     def write(self, fname, body):
+        if PAGE_STAGE.get(fname, 0) > self.stage:
+            body = (f'<p class="notice">この資料はまだ作っていない。いまの設計は{esc(STAGE_NAME.get(self.stage, ""))}'
+                    f'（ステージ{self.stage}）まで進んでいる。</p>') + body
         (self.out / fname).write_text(self.page(fname, body), encoding="utf-8", newline="\n")
 
     # ================================================================ model -> diagram input
@@ -623,6 +689,10 @@ class Site:
             side += (f'<p class="hero-k{" hero-k2" if asks else ""}">仮定で進めた判断（確かめてほしい）</p>'
                      + self.ul([f'{self.ref(q["id"], False)}<span class="hero-ask">{esc(q.get("topic") or q.get("ask"))}</span>'
                                 for q in assumed_b], "hero-asks"))
+        rereview = as_list((self.report.get("evidence_changes") or {}).get("rereview"))
+        if rereview:
+            side += (f'<p class="hero-k{" hero-k2" if side else ""}">根拠が変わった承認済みの項目（見直してほしい）</p>'
+                     f'<p>{self.refs(rereview, False)}</p>')
         side = side or '<p class="hero-k">いま決めてほしいこと</p><p class="none">要回答の事項はない。</p>'
         B.append(f'<div class="hero"><div class="hero-main"><p class="hero-k">目的</p>'
                  f'<p class="hero-purpose">{self.autolink(self.note("overview.purpose", ov.get("purpose")))}</p>'
@@ -864,14 +934,20 @@ class Site:
         at = self.table(["属性", "説明", "区分値・例"], rows, "attrs", sortable=False)
         states = ""
         if e.get("states"):
+            # only the transitions the model states: guessing them from the order of the states
+            # would draw changes nobody decided (完了 → 取消) and hide the real final states
             trs = []
             for t in as_list(e.get("transitions")):
+                if not isinstance(t, dict):
+                    continue
                 by = t.get("by")
                 trs.append({"from": t.get("from"), "to": t.get("to"), "label": self.name_of(by) if prefix_of(by) else by})
-            if not trs:
-                trs = [{"from": a, "to": b, "label": ""} for a, b in zip(e["states"], e["states"][1:])]
-            states = '<h4 class="sub-h">状態の移り変わり</h4>' + self.figure(D.svg_states(as_list(e["states"]), trs, f'{e.get("name")}の状態遷移'),
-                                                                     "矢印のラベルは状態を変える機能や出来事。二重枠はそれ以上変わらない状態。")
+            if trs:
+                states = '<h4 class="sub-h">状態の移り変わり</h4>' + self.figure(D.svg_states(as_list(e["states"]), trs, f'{e.get("name")}の状態遷移'),
+                                                                         "矢印のラベルは状態を変える機能や出来事。二重枠はそれ以上変わらない状態。")
+            else:
+                states = ('<h4 class="sub-h">状態</h4><p>' + self.words(e["states"]) + '</p>'
+                          '<p class="notice">どの状態からどの状態へ移るか（状態遷移）は、まだ定義されていない。</p>')
         rels = [r for r in self.rels if eid in (r.get("from"), r.get("to"))]
         crud = {f["id"]: (f.get("entities") or {}).get(eid) for f in self.fns if (f.get("entities") or {}).get(eid)}
         use = ""
@@ -1232,6 +1308,13 @@ class Site:
             if q.get("answerable"):
                 chain = [f'<span class="hop">{esc(self.name_of(x))}</span>' if i % 2 else self.ref(x) for i, x in enumerate(as_list(q.get("path")))]
                 ans = '<div class="path">' + "".join(chain) + "</div>"
+                a = q.get("answer") if isinstance(q.get("answer"), dict) else {}
+                if a:
+                    self.note(q["id"] + ".answer.expected", a.get("expected"))
+                    ans += self.dl([("答えになる値", "、".join(self.prop_ref(p) for p in as_list(a.get("properties")))),
+                                    ("絞り込む条件", "<br>".join(f'{self.prop_ref(f.get("property"))}：{esc(f.get("condition"))}'
+                                                           for f in as_list(a.get("filters")) if isinstance(f, dict))),
+                                    ("期待する答え", esc(a.get("expected")) if a.get("expected") else "")])
             else:
                 ans = f'<p class="notice">いまのモデルでは答えられない。{esc(q.get("reason"))} {self.ref(q.get("question_ref")) if q.get("question_ref") else ""}</p>'
             items.append(f'<li class="cq{" no" if not q.get("answerable") else ""}" id="{esc(q["id"])}" data-basis="{esc(q.get("basis"))}">'
@@ -1302,6 +1385,13 @@ class Site:
         return re.sub(r"(?<![\w-])((?:BF-\d{2,}-S\d{2,})|(?:EV-(?:\d{3,}|USER)-\d{4,})|(?:[A-Z]{1,2}-\d{2,}))(?![\w-])",
                       lambda m: self.ref(m.group(1), False) if m.group(1) in self.items else m.group(1), esc(text))
 
+    def not_applied(self, q):
+        """Items a question affects that do not cite its answer yet: the answer is still to be worked in."""
+        ans = q.get("answer_evidence")
+        if q.get("status") != "answered" or not ans:
+            return []
+        return [a for a in as_list(q.get("affects")) if a in self.items and ans not in set(self.walk_ids(self.items[a][1]))]
+
     def p_issues(self):
         B = []
         qs = self.questions
@@ -1311,24 +1401,34 @@ class Site:
                             (sum(v for (s, _), v in st.items() if s == "assumed"), "仮定で進行", "前提として扱う", "#assumed"),
                             (sum(v for (s, _), v in st.items() if s in ("answered", "closed")), "回答済み", "", "#answered")]))
         model_text = {iid: json.dumps(it, ensure_ascii=False) for iid, (k, it) in self.items.items() if k not in ("evidence", "source", "question")}
+        pending = {q["id"]: todo for q in qs if (todo := self.not_applied(q))}
 
         def qcard(q):
             qid = q["id"]
             related = sorted(i for i, t in model_text.items() if re.search(rf"(?<![\w-]){re.escape(qid)}(?![\w-])", t))
+            affects = [a for a in as_list(q.get("affects")) if isinstance(a, str)]
             body = ""
             if q.get("ask") and q.get("status") == "open":
                 body += f'<div class="ask"><span class="lbl">確認したいこと</span><p>{esc(q.get("ask"))}</p></div>'
             body += f'<p>{self.autolink(self.note(qid + ".detail", q.get("detail")))}</p>'
             if q.get("recommendation"):
-                body += f'<div class="reco"><span class="lbl">推奨</span><p>{esc(q.get("recommendation"))}</p></div>'
+                lbl = "仮定して進めている内容" if q.get("status") == "assumed" else "推奨"
+                body += f'<div class="reco"><span class="lbl">{lbl}</span><p>{esc(q.get("recommendation"))}</p></div>'
             if q.get("answer"):
                 body += (f'<div class="answer"><span class="lbl">回答</span><p>{esc(q.get("answer"))}</p>'
                          f'<p class="muted small">{esc(q.get("answered_by"))}、{esc(q.get("answered_at"))} {self.evref(q.get("answer_evidence")) if q.get("answer_evidence") else ""}</p></div>')
+            todo = pending.get(qid)
+            if todo:
+                body += f'<p class="warnline">回答をまだ反映していない項目：{self.refs(todo)}</p>'
             if q.get("evidence"):
                 body += '<h4 class="sub-h">根拠</h4>' + self.ev_quotes(q.get("evidence"))
-            rel = sorted(set(related) | ({q["cq"]} if q.get("cq") else set()))
+            rel = sorted(set(related) - set(affects) | ({q["cq"]} if q.get("cq") else set()))
+            rows = []
+            if affects:
+                rows.append(("回答しだいで見直す項目" if q.get("status") in ("open", "assumed") else "回答で見直した項目", self.refs(affects)))
             if rel:
-                body += self.dl([("関係する設計項目", self.refs(rel, False))])
+                rows.append(("関係する設計項目", self.refs(rel, False)))
+            body += self.dl(rows)
             aside = self.tag("qtype", q.get("type")) + self.tag("severity", q.get("severity")) + self.tag("qstatus", q.get("status"))
             return self.card({**q, "basis": "", "status": "draft"}, esc(q.get("topic")), body, f'issue sev-{esc(q.get("severity"))} st-{esc(q.get("status"))}', aside, kicker="")
 
@@ -1341,13 +1441,35 @@ class Site:
         aggs = [a for a in self.aggs if a.get("review") == "required"]
         proposed = [(i, k, it) for i, (k, it) in self.items.items() if isinstance(it, dict) and it.get("basis") == "proposed"]
         inferred = [i for i, (k, it) in self.items.items() if isinstance(it, dict) and it.get("basis") == "inferred" and k != "evidence"]
-        inner = ('<h3>境界の確認が必要な集約</h3>' + (self.ul([self.ref(a["id"]) + f'　不変条件 {len(as_list(a.get("invariants")))}件' for a in aggs]) or '<p class="none">なし</p>')
+        ch = self.report.get("evidence_changes") or {}
+        changed = ""
+        if ch:
+            changed = (f'<h3>根拠が変わって見直す項目</h3><p>前回の承認のあと、根拠が追加 {len(as_list(ch.get("added")))}件・'
+                       f'訂正 {len(as_list(ch.get("changed")))}件・削除 {len(as_list(ch.get("removed")))}件変わった。</p>'
+                       + self.dl([("承認済みのまま見直しが必要", self.refs(ch.get("rereview"), empty="なし")),
+                                  ("訂正・削除された根拠を引く項目", self.refs(ch.get("affected"), False, empty="なし")),
+                                  ("根拠が追加された資料を引く項目", self.refs(ch.get("affected_by_source"), False, empty="なし")),
+                                  ("変わった根拠", self.evrefs(as_list(ch.get("changed")) + as_list(ch.get("added"))))]))
+        if pending:
+            changed += '<h3>回答の反映待ち</h3>' + self.ul([f'{self.ref(qid)}：{self.refs(todo, False)}' for qid, todo in sorted(pending.items())])
+        inner = (changed + '<h3>境界の確認が必要な集約</h3>' + (self.ul([self.ref(a["id"]) + f'　不変条件 {len(as_list(a.get("invariants")))}件' for a in aggs]) or '<p class="none">なし</p>')
                  + f'<h3>提案（根拠資料にない設計判断）　{len(proposed)}件</h3>'
                  + self.table(["項目", "種類", "提案理由"], [[self.ref(i), esc(KIND_LABEL.get(k, k)), esc(it.get("rationale"))] for i, k, it in proposed])
                  + f'<h3>推定（資料からの読み取り）　{len(inferred)}件</h3>'
                  + '<details><summary>一覧を開く</summary>' + self.refs(inferred) + "</details>")
         B.append(self.section("review", "レビューで見てほしいもの", inner, "推定と提案は根拠資料に直接書かれていない。正しいかを確かめてほしい。"))
         self.write("issues.html", "".join(B))
+
+    def source_href(self, s):
+        """--link-sources: a link from the site to the source file. Paths are relative to the project root
+        (the folder that holds sumidashi/), whatever folder the build runs from."""
+        p = s.get("path")
+        if not self.args.link_sources or not isinstance(p, str) or not p or p == "conversation" or s.get("id") in self.restricted:
+            return None
+        if re.match(r"^https?://", p):
+            return p
+        target = self.root.resolve().parent / p
+        return Path(os.path.relpath(target, self.final.resolve())).as_posix()
 
     def p_sources(self):
         B = []
@@ -1366,15 +1488,17 @@ class Site:
         B.append(bars + "</div>")
         rows = []
         for s in self.sources:
-            path = esc(s.get("path"))
-            if self.args.link_sources and s.get("path") and s.get("path") != "conversation" and s.get("id") not in self.restricted:
-                rel = os.path.relpath(Path.cwd() / s["path"], self.out.resolve())
-                path = f'<a href="{esc(Path(rel).as_posix())}">{path}</a>'
+            secret = self.secret(s.get("id"))
+            path = "（非公開）" if secret else esc(s.get("path"))
+            href = self.source_href(s)
+            if href:
+                path = f'<a href="{esc(href)}">{path}</a>'
             rel_txt = "".join(f'<div class="muted small">{lbl} {self.ref(s[k], False)}</div>'
                               for k, lbl in (("derived_from", "派生元"), ("version_of", "版違い"), ("superseded_by", "新版")) if s.get(k))
             n = len(self.evidence.get(s.get("id"), []))
             rows.append([f'<span class="cid" id="{esc(s.get("id"))}">{esc(s.get("id"))}</span>', path + rel_txt, self.tag("skind", s.get("kind")),
-                         self.tag("tense", s.get("tense")), esc(s.get("authority")), esc(s.get("dated") or "―"), esc(s.get("summary")),
+                         self.tag("tense", s.get("tense")), esc(s.get("authority")), esc(s.get("dated") or "―"),
+                         "（非公開）" if secret else esc(s.get("summary")),
                          esc({"extracted": "抽出済み", "skipped": "対象外", "pending": "未抽出"}.get(s.get("status"), s.get("status")))
                          + (f'<div class="muted small">{esc(s.get("skip_reason"))}</div>' if s.get("skip_reason") else ""),
                          f'<a href="#ev-{esc(s.get("id"))}">{n}</a>' if n else "0"])
@@ -1386,15 +1510,17 @@ class Site:
             recs = self.evidence.get(sid, [])
             if not recs:
                 continue
-            hide = self.args.redact_quotes or sid in self.restricted
+            hide = self.redact or sid in self.restricted
+            secret = self.secret(sid)
             rows = []
             for r in recs:
                 q = "（非公開）" if hide and r.get("quote") else (f'<q>{esc(r.get("quote"))}</q>' if r.get("quote") else "")
+                text = "（非公開）" if secret else esc(r.get("statement")) + (f'<div class="muted small">{q}</div>' if q else "")
                 rows.append([f'<span id="{esc(r.get("id"))}" class="cid">{esc(r.get("id"))}</span>', esc(L["evkind"].get(r.get("kind"), r.get("kind"))),
-                             esc(r.get("statement")) + (f'<div class="muted small">{q}</div>' if q else ""), esc(r.get("locator")),
+                             text, "―" if secret else esc(r.get("locator")),
                              self.tag("tense", r.get("tense")), esc(L["basis"].get(r.get("confidence"), r.get("confidence"))),
                              self.refs(sorted(self.back.get(r.get("id"), ())), False, empty="―")])
-            parts.append(f'<div class="ev-src" id="ev-{esc(sid)}"><h3>{self.ref(sid, False)} {esc(s.get("path"))}</h3>'
+            parts.append(f'<div class="ev-src" id="ev-{esc(sid)}"><h3>{self.ref(sid, False)} {"（非公開）" if secret else esc(s.get("path"))}</h3>'
                          + self.table(["ID", "種類", "内容", "場所", "時制", "確度", "使われている設計項目"], rows, "evidence") + "</div>")
         parts.append("</div>")
         B.append(self.section("evidence", "根拠の記録", "".join(parts)))
@@ -1404,9 +1530,12 @@ class Site:
     def data_js(self):
         docs = []
         for iid, (kind, it) in self.items.items():
-            if kind == "evidence" and it.get("source") in self.restricted:
+            # restricted evidence (and, in a --share build, restricted sources) are found by ID only
+            if (kind == "evidence" and it.get("source") in self.restricted) or self.secret(iid):
+                docs.append({"id": iid, "g": KIND_LABEL.get(kind, kind), "t": iid, "s": "非公開の資料" if kind == "source" else "非公開の資料にある根拠",
+                             "b": "", "x": "", "u": self.href(iid)})
                 continue
-            summary = (it.get("definition") or it.get("description") or it.get("summary") or it.get("responsibility") or it.get("role")
+            summary =(it.get("definition") or it.get("description") or it.get("summary") or it.get("responsibility") or it.get("role")
                        or it.get("indicator") or it.get("detail") or it.get("outcome") or it.get("then") or it.get("exchanges") or "")
             if kind == "step":
                 fl = self.flow_of.get(iid, {})
@@ -1448,14 +1577,15 @@ class Site:
     def collect_model_texts(self):
         skip = {"id", "refs", "basis", "status", "api_name", "en", "reading", "aliases", "avoid", "kind", "type", "change",
                 "priority", "cardinality", "relation", "classification", "direction", "via", "review", "lane", "lanes",
-                "path", "values", "rationale"}
+                "path", "values", "rationale", "affects"}
+        refs_only = {"properties", "property"}   # in cq.yaml answers: OT-xxx.名前 references, not prose
         for name in ("overview", "glossary", "concepts", "domain", "flows", "functions", "ontology", "cq", "narrative"):
             found = []
 
             def walk(o, where):
                 if isinstance(o, dict):
                     for k, v in o.items():
-                        if k in skip:
+                        if k in skip or (k in refs_only and all(isinstance(x, str) for x in as_list(v))):
                             continue
                         walk(v, f"{o['id']}.{k}" if o.get("id") else f"{where}.{k}")
                 elif isinstance(o, list):
@@ -1507,6 +1637,9 @@ class Site:
                 page = page or f
                 if page not in anchors:
                     if self.args.link_sources and not page.endswith(".html"):
+                        # a link to a source file, written for the final site/ folder
+                        if not os.path.isfile(os.path.normpath(os.path.join(self.final.resolve(), page))):
+                            problems.append(f"{f}: 資料ファイルがない: {href}")
                         continue
                     problems.append(f"{f}: リンク先のページがない: {href}")
                 elif frag and frag not in anchors[page]:
@@ -1517,6 +1650,25 @@ class Site:
         return sorted(set(problems))
 
     # ================================================================ main
+    def validate(self):
+        """Run validate.py on the model first: a site built from a model with errors spreads broken links."""
+        V = load_validator()
+        self.stage = self.args.stage or V.highest_stage(self.root)
+        if not self.stage:
+            print(f"{self.root / 'model' / 'overview.yaml'} がない。sumidashi-modeling でモデルを作ってからビルドする")
+            return False
+        v = V.Validator(self.root, self.stage)
+        v.run()
+        v.write_report()
+        self.report = v.report()
+        for line in v.errors:
+            print(line)
+        print(f"validate stage {self.stage}: errors {len(v.errors)}, warnings {len(v.warnings)}")
+        if v.errors:
+            print("検証エラーがあるのでビルドしない（site/ は前回のまま）。sumidashi-modeling で直してから再実行する")
+            return False
+        return True
+
     def build(self):
         if self.args.date:
             self.date = self.args.date
@@ -1524,18 +1676,19 @@ class Site:
             self.date = dt.datetime.fromtimestamp(int(os.environ["SOURCE_DATE_EPOCH"]), dt.timezone.utc).strftime("%Y-%m-%d")
         else:
             self.date = dt.date.today().isoformat()
-        self.load()
-        self.build_autolinker()
-        (self.out / "assets").mkdir(parents=True, exist_ok=True)
         assets = next((p for p in (HERE / "assets", HERE.parent / "assets") if (p / "site.css").exists()), None)
         if not assets:
             sys.exit("assets/site.css が見つからない。スキルの assets/ を build.py の隣（assets/）にコピーする。")
+        if not self.validate():
+            return 1
+        self.load()
+        self.build_autolinker()
+        if self.out.exists():
+            shutil.rmtree(self.out)
+        (self.out / "assets").mkdir(parents=True)
         for name in ("site.css", "site.js"):
             shutil.copyfile(assets / name, self.out / "assets" / name)
         (self.out / "assets" / "diagrams.css").write_text(D.DIAGRAM_CSS.lstrip(), encoding="utf-8", newline="\n")
-        stale = self.out / "assets" / "vendor"
-        if stale.exists():
-            shutil.rmtree(stale)
         for fn in (self.p_index, self.p_actors, self.p_changes, self.p_glossary, self.p_data_model, self.p_domain,
                    self.p_flows, self.p_functions, self.p_ontology, self.p_traceability, self.p_issues, self.p_sources):
             fn()
@@ -1545,21 +1698,40 @@ class Site:
         problems = self.link_check()
         for p in problems:
             print(f"LINK  {p}")
-        print(f"built {self.out} ({len(PAGES)} pages); lint hits {n_lint} -> site/_lint.txt; link problems {len(problems)}")
-        return 1 if problems else 0
+        if problems:
+            print(f"link problems {len(problems)}: site/ は前回のまま。今回の出力は {self.out} にある")
+            return 1
+        try:   # swap in the checked output
+            old = self.root / "site.old"
+            if old.exists():
+                shutil.rmtree(old)
+            if self.final.exists():
+                self.final.rename(old)
+            self.out.rename(self.final)
+            shutil.rmtree(old, ignore_errors=True)
+        except OSError as e:
+            print(f"site/ を置き換えられない（{e}）。開いているプログラムを閉じて再実行する。今回の出力は {self.out} にある")
+            return 1
+        print(f"built {self.final} ({len(PAGES)} pages, stage {self.stage}); lint hits {n_lint} -> site/_lint.txt; link problems 0")
+        return 0
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("root", nargs="?", default="sumidashi")
+    ap.add_argument("--stage", type=int, choices=range(1, 8), help="validate and build up to this stage (default: the last stage whose files exist)")
     ap.add_argument("--date", help="date shown in the header (YYYY-MM-DD)")
     ap.add_argument("--redact-quotes", action="store_true", help="leave evidence quotes out of the HTML")
-    ap.add_argument("--link-sources", action="store_true", help="link source paths to the raw files")
+    ap.add_argument("--share", action="store_true", help="for a site that leaves the team: no quotes, restricted sources by ID only")
+    ap.add_argument("--link-sources", action="store_true", help="link source paths to the raw files (relative to the project root)")
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        except AttributeError:
+            pass
     args = ap.parse_args()
-    try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
-    except AttributeError:
-        pass
+    if args.share and args.link_sources:
+        ap.error("--share と --link-sources は同時に使えない（共有するサイトに手元の資料へのリンクは載せない）")
     root = Path(args.root)
     if not (root / "model").is_dir():
         sys.exit(f"{root / 'model'} がない")

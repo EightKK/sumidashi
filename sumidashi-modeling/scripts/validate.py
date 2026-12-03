@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
 """Validate the sumidashi model against references/schema.md.
 
-Usage: python validate.py [SUMIDASHI_DIR] [--stage N] [--quiet]
+Usage: python validate.py [SUMIDASHI_DIR] [--stage N] [--quiet] [--baseline]
 
 Prints one line per problem: LEVEL file: ID: message
 Writes SUMIDASHI_DIR/model/_report.yaml. Exit code 1 when there are errors.
-Requires PyYAML only.
+--baseline: when there are no errors, also record the evidence the model now rests on in
+  model/_baseline.yaml (run it when the user approves a gate). Later runs list the evidence
+  added, corrected or removed since then, the items that cite it and the reviewed ones among them.
+Requires PyYAML only. build.py (sumidashi-docs) imports this file and runs Validator itself.
 """
 import argparse
+import hashlib
+import json
 import re
 import sys
+import traceback
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -18,7 +24,7 @@ try:
 except ImportError:  # pragma: no cover
     sys.exit("PyYAML is required: pip install pyyaml")
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 ID_PATTERNS = [
     ("STEP", r"^BF-\d{2,}-S\d{2,}$"),
@@ -49,6 +55,80 @@ STATUS = {"draft", "reviewed", "retired"}
 HIRAGANA = re.compile(r"^[ぁ-ゟー・]+$")
 PASCAL = re.compile(r"^[A-Z][A-Za-z0-9]*$")
 CAMEL = re.compile(r"^[a-z][A-Za-z0-9]*$")
+MODEL_PREFIXES = {p for p, st in OWNER_STAGE.items() if st >= 1}
+EV_FIELDS = ("source", "locator", "kind", "statement", "quote", "tense", "confidence")
+
+# The types every file must have where a wrong type would mislead or stop the checks: mappings,
+# lists of mappings, IDs and keys ("str") and lists of IDs ("strs"). Each file is checked against
+# this first; a part of the wrong type is reported once, with file, item and field, and left out,
+# so the rules after it never see an unexpected type. Prose fields are not listed: they are only read.
+ITEM = {"id": "str", "refs": "strs", "basis": "str", "status": "str"}
+SHAPES = {
+    "sources": [{"id": "str", "path": "str", "tense": "str", "derived_from": "str", "version_of": "str",
+                 "superseded_by": "str", "sensitivity": "str"}],
+    "evidence": [{"id": "str", "source": "str", "kind": "str", "tense": "str", "confidence": "str"}],
+    "questions": [{"id": "str", "type": "str", "severity": "str", "status": "str", "evidence": "strs",
+                   "answer_evidence": "str", "cq": "str", "affects": "strs"}],
+    "overview.yaml": {"scope": {}, "problems": [ITEM], "goals": [dict(ITEM, problems="strs")],
+                      "actors": [dict(ITEM, kind="str")], "external_systems": [dict(ITEM, direction="str")]},
+    "glossary.yaml": [dict(ITEM, term="str", qualifier="str", reading="str", aliases="strs", avoid="strs",
+                           related="strs", context="str")],
+    "concepts.yaml": {"entities": [dict(ITEM, term="str", kind="str", occurs_at="str", states="strs",
+                                        attributes=[{"name": "str", "term": "str"}],
+                                        transitions=[{"from": "str", "to": "str", "by": "str"}])],
+                      "relationships": [dict(ITEM, cardinality="str", **{"from": "str", "to": "str"})]},
+    "domain.yaml": {"contexts": [dict(ITEM, classification="str", entities="strs", terms="strs")],
+                    "context_map": [dict(ITEM, relation="str", **{"from": "str", "to": "str"})],
+                    "aggregates": [dict(ITEM, context="str", root="str", members="strs", review="str",
+                                        invariants=[{"refs": "strs"}])],
+                    "events": [dict(ITEM, raised_by="str", consumers="strs")],
+                    "policies": [dict(ITEM, when="str", action="str", context="str")]},
+    "flows.yaml": [dict(ITEM, goals="strs", trigger_event="str", lanes="strs", start="str",
+                        steps=[dict(ITEM, lane="str", type="str", via="str", change="str", function="str", event="str",
+                                    reads="strs", writes="strs", resolves="strs", as_is_refs="strs", next="next")],
+                        removed_steps=[{"as_is_refs": "strs", "refs": "strs"}])],
+    "functions.yaml": [dict(ITEM, context="str", type="str", priority="str", change="str", actors="strs", steps="strs",
+                            external_systems="strs", goals="strs")],
+    "ontology.yaml": {"object_types": [dict(ITEM, api_name="str", entity="str", title_property="str", is_a="str",
+                                            properties=[{"name": "str", "api_name": "str", "type": "str",
+                                                         "attribute": "str", "target": "str"}])],
+                      "link_types": [dict(ITEM, cardinality="str", relationship="str", **{"from": "str", "to": "str"})],
+                      "action_types": [dict(ITEM, api_name="str", function="str", actors="strs", effects="effects")]},
+    "cq.yaml": [dict(ITEM, goals="strs", path="strs", question_ref="str",
+                     answer={"properties": "strs", "filters": [{"property": "str"}]})],
+}
+
+
+def short(v, n=40):
+    s = str(v)
+    return s if len(s) <= n else s[:n] + "…"
+
+
+def walk_strings(o, skip_steps=False):
+    """Every string inside o (keys of mappings included): the IDs an item mentions."""
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k == "id" or (skip_steps and k == "steps" and isinstance(v, list) and v and isinstance(v[0], dict)):
+                continue
+            if isinstance(k, str):
+                yield k
+            yield from walk_strings(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from walk_strings(v)
+    elif isinstance(o, str):
+        yield o
+
+
+def ev_source(ev_id):
+    m = re.match(r"^EV-(\d{3,}|USER)-", ev_id or "")
+    return f"S-{m.group(1)}" if m else None
+
+
+def fingerprint(record):
+    """A short hash of what an evidence record says, to notice corrections later."""
+    data = {k: record.get(k) for k in EV_FIELDS}
+    return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
 
 
 def prefix_of(value):
@@ -80,6 +160,7 @@ class Validator:
         self.texts = []       # (file, id, field, text) for wording checks
         self._forward = defaultdict(list)   # file -> IDs referenced before their stage
         self._flow_summaries = []           # (flow id, steps without resolves, steps without as_is_refs)
+        self.evidence_changes = {}          # filled by compare_baseline() when model/_baseline.yaml exists
 
     # ---------- reporting ----------
     def err(self, f, i, msg):
@@ -110,13 +191,87 @@ class Validator:
         self.items[iid] = {"item": item, "kind": kind, "file": label, "prefix": p}
         return True
 
+    def shape(self, label, owner, where, value, spec):
+        """Check a loaded value against its SHAPES entry and return it with the wrong parts left out."""
+        if value is None:
+            return None
+        here = where or "ファイル全体"
+        if spec == "str":
+            if isinstance(value, str):
+                return value
+            self.err(label, owner, f"{here}: 「{short(value)}」は文字列で書く")
+            return None
+        if spec == "strs":
+            if isinstance(value, str):
+                return value   # a single ID; refs() reports it where a list is required
+            if not isinstance(value, list):
+                self.err(label, owner, f"{here}: リストで書く")
+                return None
+            out = []
+            for v in value:
+                if isinstance(v, str) and v.strip():
+                    out.append(v)
+                elif v is None or isinstance(v, str):
+                    self.err(label, owner, f"{here}: 空の要素がある")
+                else:
+                    self.err(label, owner, f"{here}: 要素「{short(v)}」は ID の文字列で書く")
+            return out
+        if spec == "next":
+            out = []
+            for n in as_list(value):
+                if isinstance(n, str) and n.strip():
+                    out.append(n)
+                elif isinstance(n, dict):
+                    if n.get("to") is not None and not isinstance(n.get("to"), str):
+                        self.err(label, owner, f"{here}.to: 「{short(n['to'])}」は手順 ID の文字列で書く")
+                        n = {**n, "to": None}
+                    out.append(n)
+                else:
+                    self.err(label, owner, f"{here}: 「{short(n)}」は手順 ID か {{when, to}} で書く")
+            return out
+        if spec == "effects":
+            if not isinstance(value, list):
+                self.err(label, owner, f"{here}: リストで書く")
+                return None
+            out = []
+            for e in value:
+                if isinstance(e, dict) and any(not isinstance(v, str) for v in e.values()):
+                    self.err(label, owner, f"{here}: 「{short(e)}」の値は ID の文字列で書く")
+                    continue
+                out.append(e)   # any other shape is reported by check_ontology
+            return out
+        if isinstance(spec, list):   # list of mappings
+            if isinstance(value, dict):
+                self.err(label, owner, f"{here}: リストで書く（各要素を「- 」で始める）")
+                value = [value]
+            elif not isinstance(value, list):
+                self.err(label, owner, f"{here}: リストで書く")
+                return None
+            out = []
+            for v in value:
+                if isinstance(v, dict):
+                    out.append(self.shape(label, owner, where, v, spec[0]))
+                else:
+                    self.err(label, owner, f"{here}: 各要素はマッピング（キー: 値）で書く: 「{short(v)}」")
+            return out
+        if not isinstance(value, dict):
+            self.err(label, owner, f"{here}: マッピング（キー: 値）で書く")
+            return None
+        oid = value["id"] if isinstance(value.get("id"), str) else owner
+        out = dict(value)
+        for k, sub in spec.items():
+            if k in out:
+                out[k] = self.shape(label, oid, f"{where}.{k}" if where else k, out[k], sub)
+        return out
+
     def load_intake(self):
         src = self.root / "sources" / "index.yaml"
         if src.exists():
-            for s in as_list(self.load_yaml(src, "sources/index.yaml")):
-                if isinstance(s, dict) and s.get("id"):
+            label = "sources/index.yaml"
+            for s in as_list(self.shape(label, None, "", self.load_yaml(src, label), SHAPES["sources"])):
+                if s.get("id"):
                     self.sources[s["id"]] = s
-                    self.register(s["id"], "source", "sources/index.yaml", s)
+                    self.register(s["id"], "source", label, s)
         else:
             self.warn("sources/index.yaml", None, "ファイルがない（sumidashi-intake 未実施）")
         evdir = self.root / "evidence"
@@ -125,16 +280,17 @@ class Validator:
                 if p.name.startswith("_"):
                     continue
                 label = f"evidence/{p.name}"
-                for r in as_list(self.load_yaml(p, label)):
-                    if isinstance(r, dict) and r.get("id"):
+                for r in as_list(self.shape(label, None, "", self.load_yaml(p, label), SHAPES["evidence"])):
+                    if r.get("id"):
                         self.evidence[r["id"]] = r
                         self.register(r["id"], "evidence", label, r)
         q = self.root / "questions.yaml"
         if q.exists():
-            self.questions = [x for x in as_list(self.load_yaml(q, "questions.yaml")) if isinstance(x, dict)]
+            label = "questions.yaml"
+            self.questions = as_list(self.shape(label, None, "", self.load_yaml(q, label), SHAPES["questions"]))
             for x in self.questions:
                 if x.get("id"):
-                    self.register(x["id"], "question", "questions.yaml", x)
+                    self.register(x["id"], "question", label, x)
 
     def load_model(self):
         mdir = self.root / "model"
@@ -142,10 +298,15 @@ class Validator:
             p = mdir / name
             if st > self.stage:
                 continue   # later stages are neither checked nor used as reference targets
+            label = f"model/{name}"
             if not p.exists():
-                self.err(f"model/{name}", None, f"ステージ{st}のファイルがない")
+                self.err(label, None, f"ステージ{st}のファイルがない")
                 continue
-            self.data[name] = self.load_yaml(p, f"model/{name}")
+            n_err = len(self.errors)
+            d = self.load_yaml(p, label)
+            if d is None and len(self.errors) == n_err:
+                self.err(label, None, f"ステージ{st}のファイルが空")
+            self.data[name] = self.shape(label, None, "", d, SHAPES[name])
 
     # ---------- generic checks ----------
     def ref(self, label, owner, field, value, allowed, retired_ok=False):
@@ -187,7 +348,7 @@ class Validator:
             if required:
                 self.err(label, iid, f"必須項目 {field} がない")
             return
-        if v not in allowed:
+        if not isinstance(v, str) or v not in allowed:
             self.err(label, iid, f"{field}: 「{v}」は {' | '.join(sorted(allowed))} のいずれでもない")
 
     def common(self, label, item, kind):
@@ -226,9 +387,11 @@ class Validator:
             self.require(label, iid, q, ["topic", "detail"])
             if p in ("Q", "C"):
                 self.require(label, iid, q, ["ask"])
-            if p in ("A", "C"):
+            if p in ("A", "C") or q.get("status") == "assumed":
+                # for an assumed item, the recommendation is what the design proceeds on
                 self.require(label, iid, q, ["recommendation"])
             self.refs(label, iid, "evidence", q.get("evidence"), {"EV"})
+            self.refs(label, iid, "affects", q.get("affects"), MODEL_PREFIXES)
             if q.get("status") == "answered":
                 self.require(label, iid, q, ["answer", "answered_by", "answered_at", "answer_evidence"])
                 if q.get("answer_evidence"):
@@ -237,6 +400,29 @@ class Validator:
                             self.err(label, iid, "answer_evidence は S-USER の記録（EV-USER-####）にする")
             if q.get("cq"):
                 self.ref(label, iid, "cq", q["cq"], {"CQ"})
+
+    def check_question_links(self):
+        """Questions point at the design items that depend on them, so an answer shows what to revisit."""
+        label = "questions.yaml"
+        if self.stage < 3:
+            return
+        no_affects = [q.get("id") for q in self.questions if q.get("status") == "assumed" and not q.get("affects")]
+        if no_affects:
+            self.warn(label, None, f"仮定で進めている事項のうち affects（その仮定に依存する設計項目）がないもの {len(no_affects)} 件: "
+                                   f"{', '.join(map(str, no_affects))}（回答が来たときに見直す項目を書いておく）")
+        for q in self.questions:
+            ans = q.get("answer_evidence")
+            if q.get("status") != "answered" or not ans:
+                continue
+            todo = [a for a in as_list(q.get("affects")) if a in self.items and ans not in set(self.cites(a))]
+            if todo:
+                self.warn(label, q.get("id"), f"回答 {ans} を引いていない affects の項目 {len(todo)} 件: {', '.join(todo)}"
+                                              f"（回答に合わせて見直し、refs に {ans} を加える）")
+
+    def cites(self, iid):
+        """The evidence IDs an item mentions anywhere (refs, as_is_refs, resolves, invariants, ...)."""
+        meta = self.items.get(iid) or {}
+        return [s for s in walk_strings(meta.get("item"), skip_steps=meta.get("kind") == "flow") if prefix_of(s) == "EV"]
 
     # ---------- stage 1 ----------
     def check_overview(self):
@@ -366,6 +552,8 @@ class Validator:
                 elif e["occurs_at"] not in attrs:
                     self.err(label, iid, f"occurs_at「{e['occurs_at']}」が attributes にない")
             states = as_list(e.get("states"))
+            if len(states) > 1 and not e.get("transitions"):
+                self.warn(label, iid, "states があるのに transitions がない（状態図を描けず、状態の一覧だけを出す）")
             for tr in as_list(e.get("transitions")):
                 for k in ("from", "to"):
                     v = tr.get(k)
@@ -565,6 +753,7 @@ class Validator:
                 self.refs(label, sid, "writes", s.get("writes"), {"E"})
                 self.refs(label, sid, "resolves", s.get("resolves"), {"EV"})
                 self.refs(label, sid, "as_is_refs", s.get("as_is_refs"), {"EV"})
+                self.as_is_tense(label, sid, s.get("as_is_refs"))
                 self.refs(label, sid, "refs", s.get("refs"), {"EV"})
                 if s.get("event"):
                     self.ref(label, sid, "event", s["event"], {"DE"})
@@ -595,17 +784,49 @@ class Validator:
                         self.err(label, sid, f"next「{t}」がこのフローの手順にない")
                     else:
                         edges[sid].append(t)
+            for r in as_list(fl.get("removed_steps")):
+                if isinstance(r, dict):
+                    self.refs(label, iid, "removed_steps.as_is_refs", r.get("as_is_refs"), {"EV"})
+                    self.as_is_tense(label, iid, r.get("as_is_refs"), "removed_steps.as_is_refs")
+                    self.refs(label, iid, "removed_steps.refs", r.get("refs"), {"EV"})
             if fl.get("start") in steps:
-                seen, todo = set(), [fl["start"]]
-                while todo:
-                    cur = todo.pop()
-                    if cur in seen:
-                        continue
-                    seen.add(cur)
-                    todo.extend(edges.get(cur, []))
+                seen = self.reach([fl["start"]], edges)
                 for sid in steps:
                     if sid not in seen:
                         self.err(label, sid, "start から到達できない")
+                # every step must lead to an end; a send-back loop is fine as long as some branch leaves it
+                ends = [sid for sid, s in steps.items() if s.get("end")]
+                if not ends:
+                    self.err(label, iid, "end: true の手順（終了）がない")
+                else:
+                    back = defaultdict(list)
+                    for a, bs in edges.items():
+                        for b in bs:
+                            back[b].append(a)
+                    done = self.reach(ends, back)
+                    for sid in steps:
+                        if sid in seen and sid not in done:
+                            self.err(label, sid, "どの終了手順（end: true）にもたどり着けない（差戻しのループなら、抜ける分岐を書く）")
+
+    @staticmethod
+    def reach(starts, edges):
+        seen, todo = set(), list(starts)
+        while todo:
+            cur = todo.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            todo.extend(edges.get(cur, []))
+        return seen
+
+    def as_is_tense(self, label, owner, ids, field="as_is_refs"):
+        """as_is_refs are the current way of working, so they must not cite to-be evidence."""
+        for e in as_list(ids):
+            tense = (self.evidence.get(e) or {}).get("tense")
+            if tense == "to-be":
+                self.err(label, owner, f"{field}: {e} は将来（to-be）の根拠。現行の根拠（as-is か mixed）を指す")
+            elif tense == "unknown":
+                self.warn(label, owner, f"{field}: {e} は時制が不明（unknown）の根拠。現行のことか確かめる")
 
     # ---------- stage 6 ----------
     def check_functions(self):
@@ -783,6 +1004,8 @@ class Validator:
                 r = rels.get(lt["relationship"]) or {}
                 if ent_ot.get(r.get("from")) != lt.get("from") or ent_ot.get(r.get("to")) != lt.get("to"):
                     self.err(label, iid, f"from/to が関連 {lt['relationship']} の from/to エンティティと一致しない")
+                elif lt.get("cardinality") and r.get("cardinality") and lt["cardinality"] != r["cardinality"]:
+                    self.err(label, iid, f"多重度 {lt['cardinality']} が関連 {lt['relationship']} の多重度 {r['cardinality']} と一致しない")
         for a in as_list(d.get("action_types")):
             iid = a.get("id")
             self.ref(label, iid, "function", a.get("function"), {"F"})
@@ -822,7 +1045,7 @@ class Validator:
             if lack:
                 self.warn(label, fid, "機能の CRUD にある書き込みが、アクション型の effects にない: " + "、".join(f"{jp[k]} {v}" for k, v in lack))
         if no_action:
-            self.warn(label, None, f"データを書き込む機能にアクション型がない {len(no_action)} 件: {', '.join(no_action)}"
+            self.warn(label, None, f"データを書き込む機能にアクション型がない {len(no_action)} 件: {', '.join(map(str, no_action))}"
                                    "（システムが自動で行う処理なら actors を空にして作る）")
         for a in as_list(d.get("action_types")):
             f = fns.get(a.get("function"))
@@ -842,9 +1065,12 @@ class Validator:
         label = "model/cq.yaml"
         onto = self.data.get("ontology.yaml") or {}
         lts = {lt.get("id"): lt for lt in as_list(onto.get("link_types") if isinstance(onto, dict) else [])}
+        props = {o.get("id"): {n for p in as_list(o.get("properties")) if isinstance(p, dict) for n in (p.get("name"), p.get("api_name")) if n}
+                 for o in as_list(onto.get("object_types") if isinstance(onto, dict) else [])}
         items = as_list(d)
         if not 10 <= len(items) <= 30:
             self.warn(label, None, f"コンピテンシー質問が {len(items)} 件（目安は 10〜30 件）")
+        no_answer = []
         for q in items:
             iid = self.common(label, q, "competency-question")
             self.require(label, iid, q, ["question"])
@@ -870,12 +1096,47 @@ class Validator:
                 ends = {lt.get("from"), lt.get("to")}
                 if {path[i - 1], path[i + 1]} != ends and not (path[i - 1] == path[i + 1] and ends == {path[i - 1]}):
                     self.err(label, iid, f"path がつながっていない: {path[i-1]} - {path[i]} - {path[i+1]}")
+            if q.get("answer") is None:
+                no_answer.append(iid)
+            else:
+                self.check_cq_answer(label, iid, q["answer"], set(path[0::2]), props)
+        if no_answer:
+            self.warn(label, None, f"答えに使うプロパティ（answer.properties）がない質問 {len(no_answer)} 件: {', '.join(map(str, no_answer))}"
+                                   "（経路がつながるだけでなく、答えの値をモデルから取れるかを確かめるために書く）")
         used = {v for q in items if q.get("answerable") for i, v in enumerate(as_list(q.get("path"))) if i % 2 == 0}
         ots = [o for o in as_list(onto.get("object_types") if isinstance(onto, dict) else []) if o.get("status") != "retired"]
         unseen = [f'{o.get("id")} {o.get("name")}' for o in ots if o.get("id") not in used]
         if ots and unseen:
             self.warn(label, None, f"どの質問の経路にも出てこないオブジェクト型 {len(unseen)} 件: {'、'.join(unseen)}"
                                    "（問うべき質問が抜けていないか、要らない型でないかを確かめる）")
+
+    def check_cq_answer(self, label, iid, ans, on_path, props):
+        """answer: the properties that hold the answer, the filters that narrow it, what a right answer looks like."""
+        def prop(where, ref):
+            m = re.match(r"^(OT-\d{3,})\.(.+)$", ref or "")
+            if not m:
+                self.err(label, iid, f"{where}: 「{ref}」は OT-xxx.プロパティ名 の形で書く")
+            elif m.group(1) not in on_path:
+                self.err(label, iid, f"{where}: {m.group(1)} が path にない（答えは経路上のオブジェクト型から取る）")
+            elif m.group(2) not in props.get(m.group(1), set()):
+                self.err(label, iid, f"{where}: {m.group(1)} にプロパティ「{m.group(2)}」がない")
+
+        if not ans.get("properties"):
+            self.err(label, iid, "answer.properties がない（答えになるプロパティを OT-xxx.プロパティ名 で書く）")
+        self.refs_list(label, iid, "answer.properties", ans.get("properties"))
+        for p in as_list(ans.get("properties")):
+            prop("answer.properties", p)
+        for f in as_list(ans.get("filters")):
+            if not f.get("property") or not f.get("condition"):
+                self.err(label, iid, "answer.filters の各要素は {property, condition} で書く")
+            if f.get("property"):
+                prop("answer.filters", f["property"])
+            self.text(label, iid, "answer.filters.condition", f.get("condition"))
+        self.text(label, iid, "answer.expected", ans.get("expected"))
+
+    def refs_list(self, label, owner, field, values):
+        if values is not None and not isinstance(values, list):
+            self.err(label, owner, f"{field}: リストで書く")
 
     # ---------- cross-file warnings ----------
     def glossary_wording(self):
@@ -969,8 +1230,78 @@ class Validator:
             shown = ", ".join(ids[:15]) + (" ほか" if len(ids) > 15 else "")
             self.warn(f, None, f"根拠が単一ソースのみの項目 {len(ids)} 件: {shown}")
 
+    # ---------- evidence baseline ----------
+    def baseline_path(self):
+        return self.root / "model" / "_baseline.yaml"
+
+    def write_baseline(self):
+        """Record the evidence the model rests on now (at a gate), to show later what changed since."""
+        data = {"validator_version": VERSION, "stage": self.stage,
+                "evidence": {k: fingerprint(self.evidence[k]) for k in sorted(self.evidence)}}
+        with self.baseline_path().open("w", encoding="utf-8", newline="\n") as fh:
+            fh.write("# validate.py --baseline: the evidence the model was last reviewed against. Do not edit.\n")
+            yaml.safe_dump(data, fh, allow_unicode=True, sort_keys=False)
+
+    def compare_baseline(self):
+        p = self.baseline_path()
+        if not p.exists():
+            return
+        label = "model/_baseline.yaml"
+        raw = self.load_yaml(p, label)
+        base = raw.get("evidence") if isinstance(raw, dict) else None
+        if not isinstance(base, dict):
+            self.warn(label, None, "読めない（validate.py --baseline で記録し直す）")
+            return
+        now = {k: fingerprint(r) for k, r in self.evidence.items()}
+        added = sorted(set(now) - set(base))
+        removed = sorted(set(base) - set(now))
+        changed = sorted(k for k in set(now) & set(base) if now[k] != base[k])
+        if not (added or removed or changed):
+            return
+        touched = set(changed) | set(removed)
+        new_src = sorted({ev_source(e) for e in added} - {None})
+        direct, by_source = [], []
+        for iid, meta in self.items.items():
+            if meta["kind"] in ("source", "evidence"):
+                continue
+            cited = set(self.cites(iid))
+            if cited & touched:
+                direct.append(iid)
+            elif new_src and {ev_source(e) for e in cited} & set(new_src):
+                by_source.append(iid)
+
+        def status(iid):
+            meta = self.items.get(iid) or {}
+            if meta.get("kind") == "step":   # a step is reviewed with its flow
+                return (self.items.get(iid.rsplit("-", 1)[0]) or {}).get("item", {}).get("status")
+            return (meta.get("item") or {}).get("status")
+        rereview = sorted({iid.rsplit("-", 1)[0] if self.items[iid]["kind"] == "step" else iid
+                           for iid in direct + by_source if status(iid) == "reviewed"})
+
+        def ids(xs):
+            return ", ".join(xs[:15]) + (" ほか" if len(xs) > 15 else "")
+        self.warn(label, None, f"前回の基準から根拠が変わった（追加 {len(added)}・訂正 {len(changed)}・削除 {len(removed)} 件）: "
+                               + ids(added + changed + removed))
+        if direct:
+            self.warn(label, None, f"訂正・削除された根拠を引いている項目 {len(direct)} 件: {ids(sorted(direct))}")
+        if by_source:
+            self.warn(label, None, f"根拠が追加された資料（{', '.join(new_src)}）を引いている項目 {len(by_source)} 件: {ids(sorted(by_source))}")
+        if rereview:
+            self.warn(label, None, f"承認済み（reviewed）のまま見直しが必要な項目 {len(rereview)} 件: {ids(rereview)}"
+                                   "（見直してユーザーの承認を得たら --baseline で記録し直す）")
+        self.evidence_changes = {"added": added, "changed": changed, "removed": removed, "sources_added_to": new_src,
+                                 "affected": sorted(direct), "affected_by_source": sorted(by_source), "rereview": rereview}
+
     # ---------- run ----------
     def run(self):
+        try:
+            self._run()
+        except Exception as e:   # a shape the checks did not expect: one diagnostic line instead of a traceback
+            where = traceback.extract_tb(e.__traceback__)[-1]
+            self.err("-", None, f"想定外の入力で検証が止まった（{type(e).__name__}: {short(e, 120)}、validate.py {where.lineno} 行）。"
+                                "ほかのエラーを直して再実行し、それでも出るなら validate.py の不具合として報告する")
+
+    def _run(self):
         self.load_intake()
         self.load_model()
         self.check_overview()
@@ -998,9 +1329,11 @@ class Validator:
             self.check_functions_refs()
         if self.stage >= 7:
             self.check_ontology_refs()
+        self.check_question_links()
         self.glossary_wording()
         self.orphans()
         self.single_source()
+        self.compare_baseline()
         # one line per flow / file instead of one per step, so real problems are not buried
         for fid, no_res, no_asis in self._flow_summaries:
             if no_res:
@@ -1023,8 +1356,8 @@ class Validator:
             it = meta["item"]
             if meta["kind"] == "step":
                 continue
-            basis[it.get("basis", "missing")] += 1
-            status[it.get("status", "missing")] += 1
+            basis[it.get("basis") or "missing"] += 1
+            status[it.get("status") or "missing"] += 1
         cq = [q.get("id") for q in as_list(self.data.get("cq.yaml")) if q.get("answerable") is False]
         dom = self.data.get("domain.yaml") or {}
         aggs = [a.get("id") for a in as_list(dom.get("aggregates") if isinstance(dom, dict) else [])
@@ -1039,7 +1372,24 @@ class Validator:
             "status": dict(status),
             "unanswerable_cq": cq,
             "aggregates_review_required": aggs,
+            "evidence_changes": self.evidence_changes,
         }
+
+    def write_report(self):
+        (self.root / "model").mkdir(exist_ok=True)
+        with (self.root / "model" / "_report.yaml").open("w", encoding="utf-8", newline="\n") as fh:
+            yaml.safe_dump(self.report(), fh, allow_unicode=True, sort_keys=False)
+
+
+def highest_stage(root: Path):
+    """The last stage whose files, and the files of every stage before it, exist (0 when none)."""
+    done = 0
+    for st in range(1, 8):
+        if all((root / "model" / name).exists() for s, name in STAGE_FILES if s == st):
+            done = st
+        else:
+            break
+    return done
 
 
 def main():
@@ -1047,6 +1397,7 @@ def main():
     ap.add_argument("root", nargs="?", default="sumidashi")
     ap.add_argument("--stage", type=int, default=7, choices=range(1, 8))
     ap.add_argument("--quiet", action="store_true", help="print errors only")
+    ap.add_argument("--baseline", action="store_true", help="record the evidence the model now rests on (at a gate)")
     args = ap.parse_args()
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
@@ -1062,10 +1413,13 @@ def main():
     if not args.quiet:
         for line in v.warnings:
             print(line)
-    rep = v.report()
-    (root / "model").mkdir(exist_ok=True)
-    with (root / "model" / "_report.yaml").open("w", encoding="utf-8") as fh:
-        yaml.safe_dump(rep, fh, allow_unicode=True, sort_keys=False)
+    v.write_report()
+    if args.baseline:
+        if v.errors:
+            print("エラーがあるので根拠の基準（model/_baseline.yaml）は記録しない")
+        else:
+            v.write_baseline()
+            print(f"根拠の基準を記録した: {root / 'model' / '_baseline.yaml'}（根拠 {len(v.evidence)} 件）")
     print(f"stage {args.stage}: errors {len(v.errors)}, warnings {len(v.warnings)}")
     sys.exit(1 if v.errors else 0)
 

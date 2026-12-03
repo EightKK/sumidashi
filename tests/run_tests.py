@@ -8,7 +8,9 @@ Runs against tests/sample-project/sumidashi (never modified; mutations use a tem
   3. each mutation below makes validate.py report the expected message
   4. build.py exits 0, is byte-deterministic, writes a BOM CSV and escapes HTML
 """
+import datetime as dt
 import hashlib
+import html
 import os
 import re
 import shutil
@@ -28,9 +30,9 @@ BUILD = ROOT / "sumidashi-docs" / "scripts" / "build.py"
 results = []
 
 
-def run(*args):
-    r = subprocess.run([sys.executable, *map(str, args)], capture_output=True, text=True, encoding="utf-8")
-    return r.returncode, r.stdout + r.stderr
+def run(*args, cwd=None):
+    r = subprocess.run([sys.executable, *map(str, args)], capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=cwd)
+    return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
 def report(name, ok, detail=""):
@@ -78,6 +80,20 @@ def both(*fs):
     return apply
 
 
+def no_exit_loop(fl):
+    """BF-01: S05 becomes a third branch of S03, and both branches of S07 go back to S04: S04 and S07 can never finish."""
+    s = {x["id"]: x for f in fl for x in f["steps"]}
+    s["BF-01-S03"]["next"].append({"when": "即時発行", "to": "BF-01-S05"})
+    for b in s["BF-01-S07"]["next"]:
+        b["to"] = "BF-01-S04"
+
+
+def write(name, text):
+    def apply(m):
+        (m / name).write_text(text, encoding="utf-8")
+    return apply
+
+
 MUTATIONS = [
     ("final step without end", "next がない", m_flow("BF-02-S02", lambda s: s.pop("end"))),
     ("end and next together", "end: true の手順に next", m_flow("BF-02-S02", lambda s: s.update(next=["BF-02-S01"]))),
@@ -121,6 +137,35 @@ MUTATIONS = [
     ("entity no function creates (warning)", "しないエンティティ 3 件", m_file("functions.yaml", lambda d: next(f for f in d if f["id"] == "F-006").update(entities={"E-001": "RU"}))),
     ("object type no question reaches (warning)", "どの質問の経路にも出てこない",
      m_file("cq.yaml", lambda d: [q.update(answerable=False, path=[], reason="x", question_ref="Q-002") for q in d if "OT-001" in (q.get("path") or [])])),
+    # evidence and refs
+    ("refs with an empty element", "refs: 空の要素がある", m_file("functions.yaml", lambda d: d[0].update(refs=[None]))),
+    ("refs with only empty elements", "refs が空", m_file("functions.yaml", lambda d: d[0].update(refs=[None, ""]))),
+    ("as_is_refs citing to-be evidence", "将来（to-be）の根拠", m_flow("BF-01-S03", lambda s: s.update(as_is_refs=["EV-001-0003"]))),
+    ("removed step citing to-be evidence", "removed_steps.as_is_refs: EV-001-0003", m_file("flows.yaml", lambda d: d[0].update(
+        removed_steps=[{"action": "紙で回覧する", "reason": "システムで承認する", "as_is_refs": ["EV-001-0003"]}]))),
+    # flow ends and link multiplicity
+    ("send-back loop with no way out", "どの終了手順（end: true）にもたどり着けない", m_file("flows.yaml", no_exit_loop)),
+    ("flow without an end step", "終了）がない", m_flow("BF-02-S02", lambda s: (s.pop("end"), s.update(next=["BF-02-S01"])))),
+    ("link type multiplicity against relationship", "多重度 N:M が関連", m_file("ontology.yaml", lambda d: d["link_types"][0].update(cardinality="N:M"))),
+    ("states without transitions (warning)", "transitions がない", m_file("concepts.yaml", lambda d: d["entities"][2].pop("transitions"))),
+    # wrong types give one diagnostic each, never a traceback
+    ("wrong type: a flow step written as text", "各要素はマッピング", m_file("flows.yaml", lambda d: d[0]["steps"].append("BF-01-S99"))),
+    ("wrong type: a term written as a list", "term: 「['受注']」は文字列で書く", m_file("glossary.yaml", lambda d: d[0].update(term=["受注"]))),
+    ("wrong type: an effect value written as a list", "の値は ID の文字列で書く",
+     m_file("ontology.yaml", lambda d: d["action_types"][0]["effects"].append({"create": ["OT-001"]}))),
+    ("wrong type: scope written as a list", "scope: マッピング", m_file("overview.yaml", lambda d: d.update(scope=["受注"]))),
+    ("empty model file", "ステージ5のファイルが空", write("flows.yaml", "")),
+    # competency questions: answer conditions
+    ("CQ answer property off the path", "OT-001 が path にない", m_file("cq.yaml", lambda d: d[0]["answer"].update(properties=["OT-001.品目コード"]))),
+    ("CQ answer property unknown", "OT-003 にプロパティ「在庫」がない", m_file("cq.yaml", lambda d: d[0]["answer"].update(properties=["OT-003.在庫"]))),
+    ("CQ filter without condition", "{property, condition}", m_file("cq.yaml", lambda d: d[0]["answer"]["filters"][0].pop("condition"))),
+    ("CQ without answer (warning)", "answer.properties）がない質問 1 件: CQ-001", m_file("cq.yaml", lambda d: d[0].pop("answer"))),
+    # questions: what depends on them
+    ("question affects an unknown item", "F-999 が存在しない", m_file("questions.yaml", lambda d: d[3].update(affects=["F-999"]))),
+    ("answer not worked into an affected item (warning)", "回答 EV-USER-0001 を引いていない affects の項目 1 件: F-001",
+     m_file("questions.yaml", lambda d: d[0]["affects"].append("F-001"))),
+    ("assumption without affects (warning)", "affects（その仮定に依存する設計項目）がないもの 1 件: A-003", m_file("questions.yaml", lambda d: d[2].pop("affects"))),
+    ("assumed question without recommendation", "Q-002: 必須項目 recommendation", m_file("questions.yaml", lambda d: d[1].update(status="assumed"))),
 ]
 
 EVIL = '品目"A"#1;[x]{y}<b>%%-->:'
@@ -162,11 +207,14 @@ def find_browser():
 
 
 def render_dom(browser, page, profile):
-    """Open a page from file:// in headless Chromium, let scripts run, return the resulting DOM."""
-    r = subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-first-run", f"--user-data-dir={profile}",
-                        "--virtual-time-budget=8000", "--dump-dom", page.resolve().as_uri()],
-                       capture_output=True, text=True, encoding="utf-8", timeout=120)
-    return r.stdout
+    """Open a page from file:// in headless Chromium, let scripts run; return (exit code, DOM, stderr)."""
+    try:
+        r = subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-first-run", f"--user-data-dir={profile}",
+                            "--virtual-time-budget=8000", "--dump-dom", page.resolve().as_uri()],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, "", f"{type(e).__name__}: {e}"
+    return r.returncode, r.stdout, r.stderr
 
 
 SVG_RE = re.compile(r'<svg class="dg [^"]*".*?</svg>', re.S)
@@ -193,18 +241,236 @@ def tree_hash(d):
     return h.hexdigest()
 
 
+def temp_dir():
+    """A temp folder whose cleanup never fails the run: on Windows a browser helper can hold its profile files for a moment."""
+    try:
+        return tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    except TypeError:   # Python 3.9
+        class Lenient(tempfile.TemporaryDirectory):
+            def __exit__(self, *exc):
+                try:
+                    self.cleanup()
+                except OSError:
+                    pass
+        return Lenient()
+
+
+def site_text(ws):
+    """Every page and data.js of a built site, as one string."""
+    s = ws / "site"
+    return "\n".join(p.read_text(encoding="utf-8") for p in sorted(s.glob("*.html"))) + (s / "assets" / "data.js").read_text(encoding="utf-8")
+
+
+def make_project(base, dst):
+    """A project folder: dst/sumidashi (a copy of the sample) plus the source files its index names."""
+    ws = dst / "sumidashi"
+    shutil.copytree(base, ws, ignore=shutil.ignore_patterns("site", "_report.yaml"))
+    for s in ld(ws / "sources" / "index.yaml"):
+        if s["path"] != "conversation":
+            f = dst / s["path"]
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(f"{s['id']} の中身\n", encoding="utf-8")
+    return ws
+
+
+def intake_checks(tmp, base):
+    code, out = run(CHECK, base, "--final")
+    report("intake check passes", code == 0, out)
+
+    w = tmp / "intake"
+    shutil.copytree(base, w)
+    (w / "evidence" / "S-003.yaml").write_text("[]\n", encoding="utf-8")
+    code, out = run(CHECK, w, "--final")
+    report("intake: an extracted source with no records is an error", code == 1 and "S-003: extracted なのに根拠の記録が1件もない" in out, out)
+    shutil.rmtree(w)
+
+    shutil.copytree(base, w)
+    src = ld(w / "sources" / "index.yaml")
+    src[0]["id"] = 7
+    src[1]["derived_from"] = ["S-001"]
+    dump(w / "sources" / "index.yaml", src)
+    q = ld(w / "questions.yaml")
+    q[0]["evidence"] = [None, {"a": 1}]
+    dump(w / "questions.yaml", q)
+    code, out = run(CHECK, w)
+    report("intake: wrong types give diagnostics, not a traceback",
+           code == 1 and "Traceback" not in out and "想定外" not in out and "id: 「7」は文字列で書く" in out and "derived_from" in out, out)
+    shutil.rmtree(w)
+
+    shutil.copytree(base, w)
+    src = ld(w / "sources" / "index.yaml")
+    src[0]["dated"] = dt.date(2026, 10, 1)   # written unquoted, so YAML reads it as a date: still valid
+    dump(w / "sources" / "index.yaml", src)
+    ev = ld(w / "evidence" / "S-001.yaml")
+    ev[0]["locator"] = 12                    # a page number
+    dump(w / "evidence" / "S-001.yaml", ev)
+    code, out = run(CHECK, w, "--final")
+    report("intake: an unquoted date and a numeric locator are accepted", code == 0, out)
+    shutil.rmtree(w)
+
+    shutil.copytree(base, w)
+    src = ld(w / "sources" / "index.yaml")
+    src[1]["sensitivity"] = "restricted"   # S-002; S-003 is derived from it
+    dump(w / "sources" / "index.yaml", src)
+    code, out = run(CHECK, w, "--final")
+    report("intake: a source derived from a restricted one is flagged", code == 0 and "S-003: S-002（restricted）から派生" in out, out)
+
+    proj = tmp / "proj-fp"
+    ws = make_project(base, proj)
+    code, out = run(CHECK, ws, "--final", "--record")
+    fp = ld(ws / "sources" / "_fingerprints.yaml") if (ws / "sources" / "_fingerprints.yaml").exists() else {}
+    report("intake --record writes fingerprints of the extracted sources", code == 0 and sorted(fp) == ["S-001", "S-002", "S-003"], out)
+    code, out = run(CHECK, ws, "--final")
+    report("intake: unchanged sources give no change warning", code == 0 and "変わった" not in out and "見つからない" not in out, out)
+    (proj / "docs" / "要件メモ_生産指示.md").write_text("改訂版\n", encoding="utf-8")
+    (proj / "legacy" / "ddl" / "production.sql").unlink()
+    code, out = run(CHECK, ws, "--final")
+    report("intake: changed and missing source files are reported",
+           "S-001: 記録した後に資料ファイルが変わった" in out and "S-002: 資料ファイル legacy/ddl/production.sql が見つからない" in out, out)
+
+
+def baseline_checks(tmp, base):
+    w = tmp / "baseline"
+    shutil.copytree(base, w)
+    code, out = run(VALIDATE, w, "--baseline")
+    report("validate --baseline records the evidence", code == 0 and (w / "model" / "_baseline.yaml").exists(), out)
+    code, out = run(VALIDATE, w)
+    report("no evidence change, no change warning", code == 0 and "根拠が変わった" not in out, out)
+    ev = ld(w / "evidence" / "S-USER.yaml")
+    ev[0]["statement"] += "（工程単位の採番はやめる）"          # EV-USER-0001, cited by E-004, R-004, AG-02 ...
+    dump(w / "evidence" / "S-USER.yaml", ev)
+    ev1 = ld(w / "evidence" / "S-001.yaml")
+    ev1.append(dict(ev1[0], id="EV-001-0099", statement="追加された事実"))
+    dump(w / "evidence" / "S-001.yaml", ev1)
+    c = ld(w / "model" / "concepts.yaml")
+    next(e for e in c["entities"] if e["id"] == "E-004")["status"] = "reviewed"
+    dump(w / "model" / "concepts.yaml", c)
+    code, out = run(VALIDATE, w)
+    report("changed evidence lists the items that cite it and the reviewed ones",
+           code == 0 and "追加 1・訂正 1・削除 0 件" in out and "訂正・削除された根拠を引いている項目" in out
+           and "根拠が追加された資料（S-001）を引いている項目" in out and "見直しが必要な項目 1 件: E-004" in out, out)
+    code, out = run(BUILD, w, "--date", "2026-01-01")
+    issues = (w / "site" / "issues.html").read_text(encoding="utf-8")
+    report("the site shows what to review again", code == 0 and "根拠が変わって見直す項目" in issues
+           and "根拠が変わった承認済みの項目" in (w / "site" / "index.html").read_text(encoding="utf-8"), out)
+    f = ld(w / "model" / "functions.yaml")
+    f[0]["refs"] = ["EV-001-9999"]
+    dump(w / "model" / "functions.yaml", f)
+    before = (w / "model" / "_baseline.yaml").read_text(encoding="utf-8")
+    code, out = run(VALIDATE, w, "--baseline")
+    report("--baseline is not recorded while there are errors", code == 1 and before == (w / "model" / "_baseline.yaml").read_text(encoding="utf-8"), out)
+
+
+def build_checks(tmp, base):
+    code, out = run(BUILD, base, "--date", "2026-01-01")
+    report("build exits 0 (validation and link check clean)", code == 0, out)
+    site = base / "site"
+    h1 = tree_hash(site)
+    run(BUILD, base, "--date", "2026-01-01")
+    report("build is deterministic", h1 == tree_hash(site))
+    csv = (site / "exports" / "functions.csv").read_bytes()
+    report("functions.csv has UTF-8 BOM", csv.startswith(b"\xef\xbb\xbf"))
+    onto = (site / "ontology.html").read_text(encoding="utf-8")
+    report("competency questions show their answer conditions", "答えになる値" in onto and "絞り込む条件" in onto)
+    issues = (site / "issues.html").read_text(encoding="utf-8")
+    report("questions show the items that depend on them", "回答しだいで見直す項目" in issues and "仮定して進めている内容" in issues)
+
+    # a model with errors is not built, and the site already there stays as it was
+    w = tmp / "broken"
+    shutil.copytree(base, w)
+    f = ld(w / "model" / "functions.yaml")
+    f[0]["refs"] = ["EV-001-9999"]
+    dump(w / "model" / "functions.yaml", f)
+    code, out = run(BUILD, w, "--date", "2026-01-02")
+    report("build refuses a model that fails validation and keeps the old site",
+           code == 1 and "EV-001-9999 が存在しない" in out and "ビルドしない" in out and tree_hash(w / "site") == h1, out)
+
+    # states without transitions: listed, never guessed
+    w = tmp / "states"
+    shutil.copytree(base, w, ignore=shutil.ignore_patterns("site"))
+    c = ld(w / "model" / "concepts.yaml")
+    c["entities"][2].pop("transitions")
+    dump(w / "model" / "concepts.yaml", c)
+    code, out = run(BUILD, w, "--date", "2026-01-01")
+    dm = (w / "site" / "data-model.html").read_text(encoding="utf-8")
+    report("states without transitions draw no guessed arrows", code == 0 and 'data-from="完了" data-to="取消"' not in dm
+           and "まだ定義されていない" in dm, out)
+
+    # a model that has only reached stage 4, and --stage on a full model
+    w = tmp / "partial"
+    shutil.copytree(base, w, ignore=shutil.ignore_patterns("site"))
+    for n in ("flows.yaml", "functions.yaml", "ontology.yaml", "cq.yaml"):
+        (w / "model" / n).unlink()
+    code, out = run(BUILD, w, "--date", "2026-01-01")
+    report("a model at stage 4 builds, with later pages marked as not made yet", code == 0 and "stage 4" in out
+           and "この資料はまだ作っていない" in (w / "site" / "flows.html").read_text(encoding="utf-8"), out)
+    code, out = run(BUILD, base, "--stage", "3", "--date", "2026-01-01")
+    report("--stage builds only up to that stage", code == 0 and "stage 3" in out
+           and "この資料はまだ作っていない" in (site / "functions.html").read_text(encoding="utf-8"), out)
+    run(BUILD, base, "--date", "2026-01-01")
+
+    # --link-sources: paths are relative to the project root, wherever the build runs from
+    proj = tmp / "proj-links"
+    ws = make_project(base, proj)
+    code, out = run(BUILD, ws, "--date", "2026-01-01", "--link-sources", cwd=tmp)
+    hrefs = re.findall(r'<a href="([^"#]+)">(?:docs|legacy|sumidashi)/', (ws / "site" / "sources.html").read_text(encoding="utf-8"))
+    ok = code == 0 and len(hrefs) == 4 and all((ws / "site" / html.unescape(h)).resolve().is_file() for h in hrefs)
+    report("--link-sources links resolve from another working folder", ok, out + "\n" + "\n".join(hrefs))
+    h_ok = tree_hash(ws / "site")
+    (proj / "docs" / "要件メモ_生産指示.md").unlink()
+    code, out = run(BUILD, ws, "--date", "2026-01-01", "--link-sources", cwd=tmp)
+    report("a missing source file fails the build and keeps the old site", code == 1 and "資料ファイルがない" in out
+           and tree_hash(ws / "site") == h_ok and (ws / "site.new").is_dir(), out)
+
+    # escaping, restricted sources and --share
+    evil = tmp / "evil"
+    shutil.copytree(base, evil, ignore=shutil.ignore_patterns("site"))
+    ev = ld(evil / "evidence" / "S-001.yaml")
+    ev[0]["statement"] = '<script>alert(1)</script></script>"\''
+    dump(evil / "evidence" / "S-001.yaml", ev)
+    code, out = run(BUILD, evil, "--date", "2026-01-01")
+    html_ok = "<script>alert(1)" not in (evil / "site" / "sources.html").read_text(encoding="utf-8")
+    js_ok = "</script>" not in (evil / "site" / "assets" / "data.js").read_text(encoding="utf-8")
+    report("source text is escaped in HTML and data.js", code == 0 and html_ok and js_ok, out)
+
+    src = ld(evil / "sources" / "index.yaml")
+    src[0]["sensitivity"] = "restricted"   # S-001
+    src[1]["sensitivity"] = "restricted"   # S-002, so S-003 (derived from it) is restricted too
+    dump(evil / "sources" / "index.yaml", src)
+    ev[0]["quote"] = "社外秘の引用"
+    dump(evil / "evidence" / "S-001.yaml", ev)
+    ev3 = ld(evil / "evidence" / "S-003.yaml")
+    ev3[0]["quote"] = "派生資料の逐語"
+    dump(evil / "evidence" / "S-003.yaml", ev3)
+    run(BUILD, evil, "--date", "2026-01-01")
+    text = site_text(evil)
+    report("restricted quotes are withheld, also from derived sources", "社外秘の引用" not in text and "派生資料の逐語" not in text)
+
+    ev1 = ld(evil / "evidence" / "S-001.yaml")
+    secrets = [r["statement"] for r in ev1] + ["docs/要件メモ_生産指示.md", "生産管理課がまとめた新システムへの要望"]
+    ev_user = ld(evil / "evidence" / "S-USER.yaml")
+    ev_user[0]["quote"] = "共有では伏せる引用"
+    dump(evil / "evidence" / "S-USER.yaml", ev_user)
+    code, out = run(BUILD, evil, "--date", "2026-01-01", "--share")
+    text = site_text(evil)
+    leaked = [s for s in secrets if s in text]
+    report("--share leaves only the IDs of restricted sources", code == 0 and not leaked and "EV-001-0001" in text
+           and "共有では伏せる引用" not in text and "共有用" in text, out + f"\nleaked: {leaked[:3]}")
+    code, out = run(BUILD, evil, "--share", "--link-sources")
+    report("--share with --link-sources is refused", code == 2 and "同時に使えない" in out, out)
+
+
 def main():
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     except AttributeError:
         pass
-    with tempfile.TemporaryDirectory() as tmp:
+    with temp_dir() as tmp:
         tmp = Path(tmp)
         base = tmp / "base"
-        shutil.copytree(SAMPLE, base, ignore=shutil.ignore_patterns("site", "_report.yaml"))
+        shutil.copytree(SAMPLE, base, ignore=shutil.ignore_patterns("site", "_report.yaml", "_baseline.yaml", "_fingerprints.yaml"))
 
-        code, out = run(CHECK, base, "--final")
-        report("intake check passes", code == 0, out)
+        intake_checks(tmp, base)
         for st in range(1, 8):
             code, out = run(VALIDATE, base, "--stage", st, "--quiet")
             report(f"validate stage {st} passes", code == 0, out)
@@ -216,38 +482,14 @@ def main():
             shutil.copytree(base, work)
             apply(work / "model")
             code, out = run(VALIDATE, work)
+            crashed = "Traceback" in out or "想定外の入力" in out
             if expect.startswith("!"):
-                report(f"mutation: {name}", expect[1:] not in out, out)
+                report(f"mutation: {name}", expect[1:] not in out and not crashed, out)
             else:
-                report(f"mutation: {name}", expect in out, out)
+                report(f"mutation: {name}", expect in out and not crashed, out)
 
-        code, out = run(BUILD, base, "--date", "2026-01-01")
-        report("build exits 0 (link check clean)", code == 0, out)
-        site = base / "site"
-        h1 = tree_hash(site)
-        run(BUILD, base, "--date", "2026-01-01")
-        report("build is deterministic", h1 == tree_hash(site))
-        csv = (site / "exports" / "functions.csv").read_bytes()
-        report("functions.csv has UTF-8 BOM", csv.startswith(b"\xef\xbb\xbf"))
-
-        evil = tmp / "evil"
-        shutil.copytree(base, evil, ignore=shutil.ignore_patterns("site"))
-        ev = ld(evil / "evidence" / "S-001.yaml")
-        ev[0]["statement"] = '<script>alert(1)</script></script>"\''
-        dump(evil / "evidence" / "S-001.yaml", ev)
-        code, out = run(BUILD, evil, "--date", "2026-01-01")
-        html_ok = "<script>alert(1)" not in (evil / "site" / "sources.html").read_text(encoding="utf-8")
-        js_ok = "</script>" not in (evil / "site" / "assets" / "data.js").read_text(encoding="utf-8")
-        report("source text is escaped in HTML and data.js", code == 0 and html_ok and js_ok, out)
-
-        src = ld(evil / "sources" / "index.yaml")
-        src[0]["sensitivity"] = "restricted"
-        dump(evil / "sources" / "index.yaml", src)
-        ev[0]["quote"] = "社外秘の引用"
-        dump(evil / "evidence" / "S-001.yaml", ev)
-        run(BUILD, evil, "--date", "2026-01-01")
-        report("restricted quotes are withheld", "社外秘の引用" not in (evil / "site" / "sources.html").read_text(encoding="utf-8")
-               and "社外秘の引用" not in (evil / "site" / "assets" / "data.js").read_text(encoding="utf-8"))
+        baseline_checks(tmp, base)
+        build_checks(tmp, base)
 
         # ---- diagrams: drawn at build time as SVG; every one must be well-formed ----
         stress = tmp / "stress"
@@ -257,7 +499,7 @@ def main():
         model = {n: ld(base / "model" / f"{n}.yaml") for n in ("flows", "concepts", "domain")}
         n_flows = len(model["flows"])
         n_ctx = len(model["domain"]["contexts"])
-        n_states = sum(1 for e in model["concepts"]["entities"] if e.get("states"))
+        n_states = sum(1 for e in model["concepts"]["entities"] if e.get("states") and e.get("transitions"))
         expect = [  # (workspace, page, {diagram class: count}, notices about skipped diagrams)
             (base, "index.html", {"dg-context": 1}, 0),
             (base, "flows.html", {"dg-swim": n_flows}, 0),
@@ -285,13 +527,23 @@ def main():
             print("SKIP browser checks: no Chrome/Edge/Chromium found (set SUMIDASHI_BROWSER)")
         else:
             profile = tmp / "browser-profile"
+            probe = tmp / "probe.html"
+            probe.write_text('<!DOCTYPE html><html><body><p id="probe">ok</p></body></html>', encoding="utf-8")
+            rc, dom, err = render_dom(browser, probe, profile)
+            if 'id="probe"' not in dom:
+                # the browser itself does not run here (sandbox, permissions, policy): not a failure of the pages
+                print(f"SKIP browser checks: {browser} returned no page even for a blank test page (exit code {rc}).")
+                print("     stderr: " + (" / ".join(err.strip().splitlines()[-5:]) or "(empty)"))
+                browser = None
+        if browser:
             for ws, page in ((base, "index.html"), (base, "flows.html"), (base, "data-model.html"), (base, "traceability.html"),
                              (stress, "ontology.html"), (stress, "glossary.html")):
-                dom = render_dom(browser, ws / "site" / page, profile)
+                rc, dom, err = render_dom(browser, ws / "site" / page, profile)
                 frames = dom.count('class="dg-frame')
                 zooms = dom.count('class="dg-zoom"')
                 ok = 'data-ready="1"' in dom and 'data-error' not in dom and zooms == frames
-                report(f"scripts run from file:// [{ws.name}] {page} (diagram viewers {zooms}/{frames})", ok, dom[:300])
+                detail = f"browser {browser}\nexit code {rc}\nstderr (last lines):\n" + "\n".join(err.strip().splitlines()[-8:]) + f"\nDOM: {dom[:300]}"
+                report(f"scripts run from file:// [{ws.name}] {page} (diagram viewers {zooms}/{frames})", ok, detail)
 
     failed = results.count(False)
     print(f"\n{len(results) - failed}/{len(results)} passed")
