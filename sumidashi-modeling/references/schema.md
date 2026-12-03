@@ -182,9 +182,12 @@ entities:
     occurs_at: 発行日時         # C: required for event; must be an attribute name
     volume: 月に約1,200件        # O: how many exist or occur (規模)
     states: [発行済, 着手, 完了, 取消]   # O
+    terminal: [完了, 取消]               # O: states that end the lifecycle; must be in states and have no outgoing transition
     transitions:               # O, expected with states; from/to must be in states; from: null = initial
       - {from: null, to: 発行済, by: F-015}   # by: ID(F) or ID(DE) or Japanese text
       # states without transitions: warning; the site lists the states and draws no state diagram
+      # a state with no outgoing transition that is not in terminal: warning (a missing transition, or write it in terminal);
+      # the site double-frames only the terminal states and draws such a dead end dashed, with a note
     basis: grounded
     refs: [...]
     status: draft
@@ -227,7 +230,7 @@ policies:
 
 - `classification`: `core` `supporting` `generic`.
 - `relation`: `customer-supplier` `conformist` `anticorruption-layer` `shared-kernel` `published-language` `partnership`.
-- `raised_by`: `ID(AG)`, a flow step ID, or `ID(F)`. `consumers`: `[ID(PL) | ID(BC) | ID(XS)]`. `action`: `ID(F)` or `ID(AT)` (O).
+- `raised_by`: `ID(AG)`, a flow step ID, or `ID(F)`. `consumers`: `[ID(PL) | ID(BC) | ID(XS)]`; the policies in it and the policies whose `when` is this event must be the same set (without `consumers`, the site derives the policies from `when`; the event table shows both, once each). `action`: `ID(F)` or `ID(AT)` (O).
 
 ### `model/flows.yaml` (stage 5) — list of flows
 
@@ -390,7 +393,7 @@ Errors (exit 1):
 - Reference to an ID that does not exist, or to a `retired` item from a live item.
 - `basis` other than `proposed` with empty `refs` (empty elements do not count); `proposed` without `rationale`.
 - Glossary: `reading` not hiragana; same `term` twice without distinct `qualifier`s; alias equal to another entry's term.
-- Entity `name` differs from its term; `event` without `occurs_at` in its attributes or without a relationship to a `resource`; transition state not in `states`.
+- Entity `name` differs from its term; `event` without `occurs_at` in its attributes or without a relationship to a `resource`; transition state not in `states`; `terminal` state not in `states` or with an outgoing transition; a policy listed in an event's `consumers` whose `when` is another event; an event with `consumers` that omits a policy whose `when` is that event.
 - Entity in zero or several contexts (from stage 4); aggregate without invariants.
 - Flow: `start` missing; step lane not in `lanes`; `next` target outside the flow; step unreachable from `start`; no step with `end: true`; step that cannot reach any `end: true` step; step with neither `next` nor `end: true`; step with both; decision with fewer than two branches; AC-lane step without `via`; system step without `function` (from stage 6); `as_is_refs` citing `to-be` evidence.
 - Function: no steps and not `supporting`; `supporting` without reason; `steps` and step `function` disagree; `entities` missing an entity its steps read or write; `proposed` without `goals`. Warning: an entity that no function creates (C).
@@ -405,6 +408,6 @@ Warnings (printed, exit 0):
 - Entity with no relationships; context with one entity; flow over 15 steps.
 - `changed`/`new` step without `resolves`; `changed`/`kept` step without `as_is_refs`.
 - Item whose `refs` rest on a single original source (sources linked by `derived_from` or `version_of` count as one).
-- Property without `attribute`; aggregate with `review: required`; entity with `states` but no `transitions`; `as_is_refs` citing evidence of `unknown` tense.
+- Property without `attribute`; aggregate with `review: required`; entity with `states` but no `transitions`; entity with transitions whose state has no outgoing transition and is not in `terminal`, or appears in no transition; `as_is_refs` citing evidence of `unknown` tense.
 - Questions (from stage 3): `assumed` item without `affects`; `answered` item whose `affects` include items that do not cite its `answer_evidence`.
 - Evidence changed since `model/_baseline.yaml`: what was added, corrected or removed, the items that cite it, the items citing a source that gained records, and the `reviewed` items among them.

@@ -943,8 +943,14 @@ class Site:
                 by = t.get("by")
                 trs.append({"from": t.get("from"), "to": t.get("to"), "label": self.name_of(by) if prefix_of(by) else by})
             if trs:
-                states = '<h4 class="sub-h">状態の移り変わり</h4>' + self.figure(D.svg_states(as_list(e["states"]), trs, f'{e.get("name")}の状態遷移'),
-                                                                         "矢印のラベルは状態を変える機能や出来事。二重枠はそれ以上変わらない状態。")
+                sts, term = as_list(e["states"]), as_list(e.get("terminal"))
+                leaving = {t["from"] for t in trs if t.get("from") is not None and t.get("to") != t["from"]}
+                dead = [s for s in sts if s not in leaving and s not in term]
+                states = '<h4 class="sub-h">状態の移り変わり</h4>' + self.figure(
+                    D.svg_states(sts, trs, f'{e.get("name")}の状態遷移', term),
+                    "矢印のラベルは状態を変える機能や出来事。二重枠はそれ以上変わらない状態（終端）。破線の枠は、次の状態が定義されていない状態。")
+                if dead:
+                    states += f'<p class="notice">遷移が未定義: {esc("、".join(map(str, dead)))}</p>'
             else:
                 states = ('<h4 class="sub-h">状態</h4><p>' + self.words(e["states"]) + '</p>'
                           '<p class="notice">どの状態からどの状態へ移るか（状態遷移）は、まだ定義されていない。</p>')
@@ -1020,7 +1026,7 @@ class Site:
         for e in self.events:
             self.note(e["id"] + ".name", e.get("name"))
             rows.append(([f'<span id="{esc(e["id"])}" class="cid">{esc(e["id"])}</span>', f'<b>{esc(e.get("name"))}</b>', self.ref(e.get("raised_by")),
-                          self.words(e.get("payload")), self.refs(e.get("consumers")), self.badge(e.get("basis"))], f'data-basis="{esc(e.get("basis"))}"'))
+                          self.words(e.get("payload")), self.refs(self.event_consumers(e)), self.badge(e.get("basis"))], f'data-basis="{esc(e.get("basis"))}"'))
         B.append(self.section("events", "ドメインイベント", self.table(["ID", "イベント", "発生元", "伝える内容", "受け手", "根拠"], rows)))
         cards = []
         for p in self.policies:
@@ -1030,6 +1036,11 @@ class Site:
             cards.append(self.card(p, esc(p.get("name")), body, "policy"))
         B.append(self.section("policies", "ポリシー（〜されたら〜する）", '<div class="grid2">' + "".join(cards) + "</div>"))
         self.write("domain-model.html", "".join(B))
+
+    def event_consumers(self, e):
+        """Policies derived from `when` first, then the other written consumers (BC, XS): the table agrees with the wiring."""
+        derived = [p["id"] for p in self.policies if p.get("when") == e["id"]]
+        return derived + [c for c in as_list(e.get("consumers")) if c not in derived]
 
     def event_ctx(self, e):
         rb = e.get("raised_by")

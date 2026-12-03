@@ -23,6 +23,7 @@ entities:
       - {name: 受注状態, description: 受注が有効かどうか。, values: [確定, 取消]}
     occurs_at: 確定日時
     states: [確定, 取消]
+    terminal: [取消]
     transitions:
       - {from: null, to: 確定, by: DE-001}
       - {from: 確定, to: 取消, by: DE-003}
@@ -44,6 +45,7 @@ entities:
       - {name: 状態, description: 製造指図の進み具合。, values: [承認待ち, 発行済, 着手, 完了, 取消]}
     occurs_at: 発行日時
     states: [承認待ち, 発行済, 着手, 完了, 取消]
+    terminal: [完了, 取消]
     transitions:
       - {from: null, to: 承認待ち, by: F-003}
       - {from: 承認待ち, to: 発行済, by: F-007}
