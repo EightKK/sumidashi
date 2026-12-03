@@ -166,6 +166,18 @@ MUTATIONS = [
      m_file("questions.yaml", lambda d: d[0]["affects"].append("F-001"))),
     ("assumption without affects (warning)", "affects（その仮定に依存する設計項目）がないもの 1 件: A-003", m_file("questions.yaml", lambda d: d[2].pop("affects"))),
     ("assumed question without recommendation", "Q-002: 必須項目 recommendation", m_file("questions.yaml", lambda d: d[1].update(status="assumed"))),
+    # terminal states and undefined dead ends
+    ("terminal state not in states", "terminal「消滅」が states にない", m_file("concepts.yaml", lambda d: d["entities"][2].update(terminal=["完了", "消滅"]))),
+    ("terminal state with an outgoing transition", "terminal「着手」から出る transitions がある", m_file("concepts.yaml", lambda d: d["entities"][2]["terminal"].append("着手"))),
+    ("undeclared dead-end state (warning)", "遷移先が未定義の状態: 着手（終端なら terminal に書く）",
+     m_file("concepts.yaml", lambda d: d["entities"][2].update(transitions=[t for t in d["entities"][2]["transitions"] if t["from"] != "着手"]))),
+    ("state in no transition (warning)", "どの遷移にも現れない状態: 着手", m_file("concepts.yaml", lambda d: d["entities"][2].update(
+        transitions=[t for t in d["entities"][2]["transitions"] if "着手" not in (t["from"], t["to"])]))),
+    # event consumers and policy when must describe the same wiring
+    ("policy when differs from the event consumers", "consumers の PL-01 は when が DE-003 で", m_file("domain.yaml", lambda d: next(
+        p for p in d["policies"] if p["id"] == "PL-01").update(when="DE-003"))),
+    ("event consumers miss a policy", "ポリシー PL-02 の when がこのイベントなのに consumers にない", m_file("domain.yaml", lambda d: next(
+        e for e in d["events"] if e["id"] == "DE-003").update(consumers=["BC-01"]))),
 ]
 
 EVIL = '品目"A"#1;[x]{y}<b>%%-->:'
@@ -378,6 +390,35 @@ def baseline_checks(tmp, base):
     report("--baseline is not recorded while there are errors", code == 1 and before == (w / "model" / "_baseline.yaml").read_text(encoding="utf-8"), out)
 
 
+def state_checks(tmp, base):
+    """Terminal states are declared, not guessed; the event table agrees with the policy wiring."""
+    code, out = run(BUILD, base, "--date", "2026-01-01")
+    dm = (base / "site" / "data-model.html").read_text(encoding="utf-8")
+    finals = re.findall(r'<g class="dg-node dg-state final" data-node="([^"]+)"', dm)
+    report("declared terminal states are double-framed, nothing else is", code == 0 and sorted(finals) == ["取消", "取消", "完了"]
+           and "dg-state undefined" not in dm and "遷移が未定義" not in dm, out + str(finals))
+    w = tmp / "deadend"
+    shutil.copytree(base, w, ignore=shutil.ignore_patterns("site"))
+    c = ld(w / "model" / "concepts.yaml")
+    e = c["entities"][2]
+    e["transitions"] = [t for t in e["transitions"] if t["from"] != "着手"]
+    dump(w / "model" / "concepts.yaml", c)
+    code, out = run(BUILD, w, "--date", "2026-01-01")
+    dm = (w / "site" / "data-model.html").read_text(encoding="utf-8")
+    report("an undeclared dead end is drawn dashed with a note, not as a final state",
+           code == 0 and 'dg-state undefined" data-node="着手"' in dm and 'dg-state final" data-node="着手"' not in dm
+           and "遷移が未定義: 着手" in dm, out)
+    w = tmp / "consumers"
+    shutil.copytree(base, w, ignore=shutil.ignore_patterns("site"))
+    d = ld(w / "model" / "domain.yaml")
+    next(ev for ev in d["events"] if ev["id"] == "DE-002").pop("consumers")
+    dump(w / "model" / "domain.yaml", d)
+    code, out = run(BUILD, w, "--date", "2026-01-01")
+    dom = (w / "site" / "domain-model.html").read_text(encoding="utf-8")
+    row = re.search(r'id="DE-002".*?</tr>', dom, re.S)
+    report("event table lists the policies derived from when once", code == 0 and row is not None and row.group(0).count('href="#PL-01"') == 1, out)
+
+
 def build_checks(tmp, base):
     code, out = run(BUILD, base, "--date", "2026-01-01")
     report("build exits 0 (validation and link check clean)", code == 0, out)
@@ -507,6 +548,7 @@ def main():
 
         baseline_checks(tmp, base)
         build_checks(tmp, base)
+        state_checks(tmp, base)
 
         # ---- diagrams: drawn at build time as SVG; every one must be well-formed ----
         stress = tmp / "stress"

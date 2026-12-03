@@ -73,7 +73,7 @@ SHAPES = {
                       "actors": [dict(ITEM, kind="str")], "external_systems": [dict(ITEM, direction="str")]},
     "glossary.yaml": [dict(ITEM, term="str", qualifier="str", reading="str", aliases="strs", avoid="strs",
                            related="strs", context="str")],
-    "concepts.yaml": {"entities": [dict(ITEM, term="str", kind="str", occurs_at="str", states="strs",
+    "concepts.yaml": {"entities": [dict(ITEM, term="str", kind="str", occurs_at="str", states="strs", terminal="strs",
                                         attributes=[{"name": "str", "term": "str"}],
                                         transitions=[{"from": "str", "to": "str", "by": "str"}])],
                       "relationships": [dict(ITEM, cardinality="str", **{"from": "str", "to": "str"})]},
@@ -561,6 +561,7 @@ class Validator:
                         continue
                     if v not in states:
                         self.err(label, iid, f"transitions の {k}「{v}」が states にない")
+            self.check_terminal(label, iid, e, states)
         for r in as_list(d.get("relationships")):
             iid = self.common(label, r, "relationship")
             self.require(label, iid, r, ["from", "to", "verb"])
@@ -568,6 +569,26 @@ class Validator:
             opt = r.get("optional")
             if not isinstance(opt, dict) or set(opt) != {"from", "to"}:
                 self.err(label, iid, "optional は {from: bool, to: bool} で書く")
+
+    def check_terminal(self, label, iid, e, states):
+        """terminal names the states that end the lifecycle; a dead end that is not listed is a gap in the transitions."""
+        terminal = as_list(e.get("terminal"))
+        trs = [t for t in as_list(e.get("transitions")) if isinstance(t, dict)]
+        leaving = {t.get("from") for t in trs if t.get("from") is not None and t.get("to") != t.get("from")}
+        for t in terminal:
+            if t not in states:
+                self.err(label, iid, f"terminal「{t}」が states にない")
+            elif t in leaving:
+                self.err(label, iid, f"terminal「{t}」から出る transitions がある（終端は遷移元にならない）")
+        if not trs:
+            return
+        dead = [s for s in states if s not in leaving and s not in terminal]
+        if dead:
+            self.warn(label, iid, "遷移先が未定義の状態: " + "、".join(map(str, dead)) + "（終端なら terminal に書く）")
+        used = {t.get("from") for t in trs} | {t.get("to") for t in trs}
+        lone = [s for s in states if s not in used]
+        if lone:
+            self.warn(label, iid, "どの遷移にも現れない状態: " + "、".join(map(str, lone)))
 
     def check_concepts_refs(self):
         d = self.data.get("concepts.yaml")
@@ -681,6 +702,19 @@ class Validator:
             iid = e.get("id")
             self.ref(label, iid, "raised_by", e.get("raised_by"), {"AG", "STEP", "F"})
             self.refs(label, iid, "consumers", e.get("consumers"), {"PL", "BC", "XS"})
+        pol_when = {p.get("id"): p.get("when") for p in as_list(d.get("policies"))}
+        for e in as_list(d.get("events")):
+            # consumers and policies[].when describe the same wiring: they must agree
+            cons = e.get("consumers")
+            if not isinstance(cons, list) or not cons:
+                continue
+            iid = e.get("id")
+            for c in cons:
+                if prefix_of(c) == "PL" and c in pol_when and pol_when[c] != iid:
+                    self.err(label, iid, f"consumers の {c} は when が {pol_when[c]} で、このイベントではない")
+            for pid, w in pol_when.items():
+                if w == iid and pid not in cons:
+                    self.err(label, iid, f"ポリシー {pid} の when がこのイベントなのに consumers にない")
         for p in as_list(d.get("policies")):
             iid = p.get("id")
             self.ref(label, iid, "when", p.get("when"), {"DE"})

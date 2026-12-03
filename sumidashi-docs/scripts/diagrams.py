@@ -1966,10 +1966,12 @@ def svg_context(system, actors, externals, title):
 
 # ----------------------------------------------------------------------------- state diagram
 
-def svg_states(states, transitions, title):
-    """states: [str]; transitions: [{from: str|None, to: str, label: str}]"""
+def svg_states(states, transitions, title, terminal=None):
+    """states: [str]; transitions: [{from: str|None, to: str, label: str}]; terminal: the states the model declares final.
+    Only those are double-framed; a state with no way out that is not declared terminal is dashed (undefined)."""
     if not states:
         return ""
+    terminal = set(terminal or [])
     BH, PADX = 40, 34
     widths = [max(84, text_width(s, 13) + 30) for s in states]
     idx = {s: i for i, s in enumerate(states)}
@@ -1987,7 +1989,7 @@ def svg_states(states, transitions, title):
     W = x + PADX
     # a single row with arcs only reads well for short lifecycles; branch-heavy ones get a layered layout
     if len(states) > 6 or W > 1000:
-        return _svg_states_layered(states, transitions, title, dict(zip(states, widths)), BH)
+        return _svg_states_layered(states, transitions, title, dict(zip(states, widths)), BH, terminal)
     arcs_up = [t for t in transitions if t.get("from") in idx and t.get("to") in idx and idx[t["to"]] - idx[t["from"]] > 1]
     arcs_dn = [t for t in transitions if t.get("from") in idx and t.get("to") in idx and idx[t["to"]] - idx[t["from"]] < 0]
     selfs = [t for t in transitions if t.get("from") in idx and t.get("from") == t.get("to")]
@@ -2041,20 +2043,20 @@ def svg_states(states, transitions, title):
         out.append(f'<g class="dg-edge" data-from="{esc(f)}" data-to="{esc(to)}"><path class="dg-line" d="{d}" marker-end="url(#dg-arrow)"/>{lab}</g>')
     for s in states:
         i = idx[s]
-        out.append(_state_box(s, xs[i] + widths[i] / 2, cy, widths[i], BH, s not in outgoing))
+        out.append(_state_box(s, xs[i] + widths[i] / 2, cy, widths[i], BH, s in terminal, s not in terminal and s not in outgoing))
     out.append("</svg>")
     return "".join(out)
 
 
-def _state_box(s, cx, cy, w, h, final):
+def _state_box(s, cx, cy, w, h, final, undefined=False):
     x = cx - w / 2
-    return (f'<g class="dg-node dg-state{" final" if final else ""}" data-node="{esc(s)}">'
+    return (f'<g class="dg-node dg-state{" final" if final else ""}{" undefined" if undefined else ""}" data-node="{esc(s)}">'
             + rect(x, cy - h / 2, w, h, "dg-box", 20)
             + (rect(x + 3, cy - h / 2 + 3, w - 6, h - 6, "dg-box2", 17) if final else "")
             + text_centered([s], cx, cy, 13, "dg-title", weight="600") + "</g>")
 
 
-def _svg_states_layered(states, transitions, title, widths, BH):
+def _svg_states_layered(states, transitions, title, widths, BH, terminal=frozenset()):
     """Top-down layered state diagram for lifecycles with many states or branches."""
     lay = Layered("TB", node_sep=34, rank_sep=40, edge_sep=18, ortho=True, end_clear=16)
     selfs = defaultdict(list)
@@ -2099,7 +2101,7 @@ def _svg_states_layered(states, transitions, title, widths, BH):
             d = f"M{num(x1)},{num(cy - 8)} C{num(x1 + r)},{num(cy - 26)} {num(x1 + r)},{num(cy + 26)} {num(x1)},{num(cy + 8)}"
             lab = label_box(ls, x1 + r + 6 + max(text_width(x, 11) for x in ls) / 2, cy, 11) if ls else ""
             out.append(f'<g class="dg-edge" data-from="{esc(s)}" data-to="{esc(s)}"><path class="dg-line" d="{d}" marker-end="url(#dg-arrow)"/>{lab}</g>')
-        out.append(_state_box(s, cx, cy, w, BH, s not in outgoing))
+        out.append(_state_box(s, cx, cy, w, BH, s in terminal, s not in terminal and s not in outgoing))
     out.append("</svg>")
     return "".join(out)
 
@@ -2270,6 +2272,7 @@ font-family:"Hiragino Sans","Noto Sans JP","BIZ UDPGothic",Meiryo,sans-serif;col
 .dg .dg-init{fill:var(--dg-fg)}
 .dg .dg-state .dg-box{fill:var(--dg-accent-soft);stroke:var(--dg-accent)}
 .dg .dg-state.final .dg-box2{stroke:var(--dg-accent)}
+.dg .dg-state.undefined .dg-box{stroke-dasharray:5 4}
 .dg .n-cmd .dg-box{fill:var(--dg-cmd);stroke:var(--dg-cmd-s)}
 .dg .n-event .dg-box{fill:var(--dg-ev);stroke:var(--dg-ev-s)}
 .dg .n-policy .dg-box{fill:var(--dg-pol);stroke:var(--dg-pol-s)}
