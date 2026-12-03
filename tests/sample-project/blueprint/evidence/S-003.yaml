@@ -1,0 +1,2 @@
+- {id: EV-003-0001, source: S-003, locator: "S-002_profile.md 表2", kind: volume, statement: 製造指図は月に約1,200件発行されている, tense: as-is, confidence: grounded}
+- {id: EV-003-0002, source: S-003, locator: "S-002_profile.md 表3", kind: rule, statement: 製造指図の約2割は受注番号が空で、見込生産である, tense: as-is, confidence: inferred}

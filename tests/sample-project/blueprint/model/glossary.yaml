@@ -1,0 +1,9 @@
+- {id: T-001, term: 受注, reading: じゅちゅう, en: sales order, definition: 顧客から品目と数量、納期を指定して受けた注文。, basis: grounded, refs: [EV-002-0002], status: draft}
+- {id: T-002, term: 品目, reading: ひんもく, en: item, definition: 製造や在庫の対象として品目コードで識別する物。, basis: grounded, refs: [EV-002-0001], status: draft}
+- {id: T-003, term: 製造指図, reading: せいぞうさしず, en: work order, definition: 品目と指図数量、納期を指定して製造を指示する記録。, basis: grounded, refs: [EV-002-0003, EV-001-0005], status: draft}
+- {id: T-004, term: 所要量, reading: しょようりょう, en: requirement quantity, definition: 受注を満たすために必要な品目ごとの数量。, basis: inferred, refs: [EV-001-0005], status: draft}
+- {id: T-005, term: ロット, reading: ろっと, en: lot, definition: 一つの製造指図で製造された現品のまとまり。, basis: grounded, refs: [EV-002-0004, EV-USER-0001], status: draft}
+- {id: T-006, term: 現品票, reading: げんぴんひょう, en: material tag, aliases: [現品ラベル], avoid: [かんばん], definition: 工程間を移動する現品に付け、品目とロット、数量を示す票。, related: [T-005], basis: grounded, refs: [EV-001-0006], status: draft}
+- {id: T-007, term: 在庫, reading: ざいこ, en: inventory, definition: 品目ごとに保有している数量。, basis: grounded, refs: [EV-002-0005], status: draft}
+- {id: T-008, term: 引当, reading: ひきあて, en: allocation, definition: 在庫の一部を特定の受注に使うと決めて確保すること。, related: [T-007], basis: inferred, refs: [EV-001-0005], status: draft}
+- {id: T-009, term: 見込生産, reading: みこみせいさん, en: make to stock, definition: 受注を待たずに需要を見込んで製造すること。, related: [T-003], basis: inferred, refs: [EV-003-0002], status: draft}

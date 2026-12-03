@@ -1,0 +1,74 @@
+object_types:
+  - id: OT-001
+    name: 品目
+    api_name: Item
+    entity: E-001
+    title_property: 品目名
+    properties:
+      - {name: 品目コード, api_name: itemCode, type: string, attribute: 品目コード}
+      - {name: 品目名, api_name: itemName, type: string, attribute: 品目名}
+    basis: grounded
+    refs: [EV-002-0001]
+    status: draft
+  - id: OT-002
+    name: 受注
+    api_name: SalesOrder
+    entity: E-002
+    title_property: 受注番号
+    properties:
+      - {name: 受注番号, api_name: salesOrderNo, type: string, attribute: 受注番号}
+      - {name: 数量, api_name: quantity, type: number, attribute: 数量}
+      - {name: 納期, api_name: dueDate, type: date, attribute: 納期}
+    basis: grounded
+    refs: [EV-002-0002]
+    status: draft
+  - id: OT-003
+    name: 製造指図
+    api_name: WorkOrder
+    entity: E-003
+    title_property: 指図番号
+    properties:
+      - {name: 指図番号, api_name: workOrderNo, type: string, attribute: 指図番号}
+      - {name: 指図数量, api_name: orderedQty, type: number, attribute: 指図数量}
+      - {name: 納期, api_name: dueDate, type: date, attribute: 納期}
+      - {name: 承認日時, api_name: approvedAt, type: datetime, attribute: 承認日時}
+      - {name: 状態, api_name: status, type: enum, values: [承認待ち, 発行済, 着手, 完了, 取消], from_states: true, attribute: 状態}
+      - {name: 品目, api_name: item, type: reference, target: OT-001}
+    basis: grounded
+    refs: [EV-002-0003, EV-002-0006]
+    status: draft
+  - id: OT-004
+    name: ロット
+    api_name: Lot
+    entity: E-004
+    title_property: ロット番号
+    properties:
+      - {name: ロット番号, api_name: lotNo, type: string, attribute: ロット番号}
+      - {name: 数量, api_name: quantity, type: number, attribute: 数量}
+    basis: grounded
+    refs: [EV-002-0004]
+    status: draft
+  - id: OT-005
+    name: 在庫
+    api_name: Inventory
+    entity: E-005
+    title_property: 在庫数量
+    properties:
+      - {name: 在庫数量, api_name: onHandQty, type: number, attribute: 在庫数量}
+      - {name: 引当済数量, api_name: allocatedQty, type: number, attribute: 引当済数量}
+    basis: grounded
+    refs: [EV-002-0005]
+    status: draft
+link_types:
+  - {id: LT-001, name: 対象とする, inverse_name: 受注される, from: OT-002, to: OT-001, cardinality: "N:1", relationship: R-001, basis: grounded, refs: [EV-002-0002], status: draft}
+  - {id: LT-002, name: 対象とする, inverse_name: 指図される, from: OT-003, to: OT-001, cardinality: "N:1", relationship: R-002, basis: grounded, refs: [EV-002-0003], status: draft}
+  - {id: LT-003, name: もとにする, inverse_name: 指図のもとになる, from: OT-003, to: OT-002, cardinality: "N:1", relationship: R-003, basis: grounded, refs: [EV-002-0003], status: draft}
+  - {id: LT-004, name: 製造元とする, inverse_name: 製造する, from: OT-004, to: OT-003, cardinality: "N:1", relationship: R-004, basis: grounded, refs: [EV-002-0004], status: draft}
+  - {id: LT-005, name: 数える, inverse_name: 数えられる, from: OT-005, to: OT-001, cardinality: "1:1", relationship: R-005, basis: grounded, refs: [EV-002-0005], status: draft}
+action_types:
+  - {id: AT-001, name: 製造指図を発行する, api_name: issueWorkOrder, function: F-003, actors: [AC-01], parameters: [品目, 指図数量, 納期], preconditions: [所要量が計算済みである], effects: [{create: OT-003}, {raise: DE-002}], basis: grounded, refs: [EV-001-0005], status: draft}
+  - {id: AT-002, name: 現品票を発行する, api_name: issueMaterialTag, function: F-004, effects: [{create: OT-004}], basis: proposed, rationale: ロット採番を現品票の発行と同時に行うため。, status: draft}
+  - {id: AT-003, name: 在庫を引き当てる, api_name: allocateInventory, function: F-002, actors: [AC-01], parameters: [品目, 引当数量], effects: [{modify: OT-005}], basis: inferred, refs: [EV-001-0005], status: draft}
+  - {id: AT-004, name: 製造指図を承認する, api_name: approveWorkOrder, function: F-007, actors: [AC-03], parameters: [指図番号, 承認可否], preconditions: [製造指図が承認待ちである], effects: [{modify: OT-003}, {raise: DE-002}], basis: grounded, refs: [EV-001-0009], status: draft}
+  - {id: AT-005, name: 製造指図を取り消す, api_name: cancelWorkOrder, function: F-009, actors: [AC-01], parameters: [指図番号], preconditions: [製造指図が未着手である], effects: [{modify: OT-003}], basis: grounded, refs: [EV-001-0010], status: draft}
+  - {id: AT-006, name: 品目を保守する, api_name: maintainItem, function: F-006, actors: [AC-01], parameters: [品目コード, 品目名], effects: [{create: OT-001}, {modify: OT-001}, {delete: OT-001}], basis: grounded, refs: [EV-USER-0002], status: draft}

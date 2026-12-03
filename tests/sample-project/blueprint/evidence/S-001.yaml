@@ -1,0 +1,13 @@
+- {id: EV-001-0001, source: S-001, locator: "要件メモ 1章 3行目", kind: pain, statement: 所要量を表計算で集計しており、指図発行まで2〜3日かかる, quote: "集計に2〜3日", tense: as-is, confidence: grounded}
+- {id: EV-001-0002, source: S-001, locator: "要件メモ 1章 5行目", kind: pain, statement: 不良が出たとき、ロットから元の受注をたどるのに半日かかる, tense: as-is, confidence: grounded}
+- {id: EV-001-0003, source: S-001, locator: "要件メモ 2章 1行目", kind: goal, statement: 受注確定から製造指図発行までを1営業日以内にしたい, tense: to-be, confidence: grounded}
+- {id: EV-001-0004, source: S-001, locator: "要件メモ 2章 2行目", kind: goal, statement: ロット番号から受注を即時に照会したい, tense: to-be, confidence: grounded}
+- {id: EV-001-0005, source: S-001, locator: "要件メモ 3章 1行目", kind: task, statement: 生産管理担当が所要量を確認し、不足分の製造指図を発行する, tense: as-is, confidence: grounded}
+- {id: EV-001-0006, source: S-001, locator: "要件メモ 3章 4行目", kind: term, statement: 現品票は現品に付けて工程間を移動させる票で、現場では現品ラベルとも呼ぶ, tense: as-is, confidence: grounded}
+- {id: EV-001-0007, source: S-001, locator: "要件メモ 3章 6行目", kind: external-system, statement: 確定した受注は販売管理システムから受け取る, tense: to-be, confidence: grounded}
+- {id: EV-001-0008, source: S-001, locator: "要件メモ 4章 2行目", kind: rule, statement: 製造指図の指図数量は1以上である, tense: to-be, confidence: grounded}
+- {id: EV-001-0009, source: S-001, locator: "要件メモ 3章 2行目", kind: rule, statement: 製造指図は生産管理課長が紙で承認してから現場に出している, quote: "課長承認（押印）後に配布", tense: as-is, confidence: grounded}
+- {id: EV-001-0010, source: S-001, locator: "要件メモ 4章 5行目", kind: rule, statement: 受注が取り消されたら、着手前の製造指図は取り消す, tense: to-be, confidence: grounded}
+- {id: EV-001-0011, source: S-001, locator: "要件メモ 1章 7行目", kind: pain, statement: 受注の取消が現場に伝わらず、不要な製造をしたことがある, tense: as-is, confidence: grounded}
+- {id: EV-001-0012, source: S-001, locator: "要件メモ 5章 1行目", kind: report, statement: 現品票には品目、ロット番号、数量、バーコードを印字する, tense: to-be, confidence: grounded}
+- {id: EV-001-0013, source: S-001, locator: "要件メモ 1章 9行目", kind: pain, statement: 承認の押印待ちで指図の配布が半日遅れることがある, tense: as-is, confidence: grounded}

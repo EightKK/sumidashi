@@ -1,0 +1,95 @@
+- id: BF-01
+  name: 製造指図の発行
+  trigger: 販売管理システムで受注が確定した
+  trigger_event: DE-001
+  outcome: 承認済みの製造指図と現品票が現場に届く
+  goals: [G-01]
+  frequency: 受注確定のつど（1日に約60件）
+  lanes: [XS-01, SYS, AC-01, AC-03]
+  start: BF-01-S01
+  basis: inferred
+  refs: [EV-001-0005, EV-001-0007]
+  status: draft
+  steps:
+    - {id: BF-01-S01, lane: XS-01, type: event, action: 確定受注を連携する, event: DE-001, writes: [E-002], change: new, resolves: [EV-001-0001], next: [BF-01-S02], description: 販売管理システムが確定した受注を1件ずつ送る。}
+    - {id: BF-01-S02, lane: SYS, type: system, action: 所要量を計算する, function: F-001, reads: [E-002, E-005], change: new, resolves: [EV-001-0001], next: [BF-01-S03], description: 受注数量から引当可能な在庫を差し引き、品目ごとの不足数を求める。}
+    - id: BF-01-S03
+      lane: AC-01
+      type: decision
+      via: system
+      action: 所要量を確認する
+      function: F-002
+      reads: [E-005]
+      change: changed
+      resolves: [EV-001-0001]
+      as_is_refs: [EV-001-0005]
+      description: 計算結果を画面で確認し、在庫で足りるかを判断する。
+      next:
+        - {when: 在庫で充足する, to: BF-01-S06}
+        - {when: 不足がある, to: BF-01-S04}
+    - {id: BF-01-S04, lane: AC-01, type: task, via: system, action: 製造指図を発行する, function: F-003, writes: [E-003], change: changed, resolves: [EV-001-0001], as_is_refs: [EV-001-0005], next: [BF-01-S07], description: 不足数をもとに指図数量と納期を決めて発行する。発行した製造指図は承認待ちになる。}
+    - id: BF-01-S07
+      lane: AC-03
+      type: decision
+      via: system
+      action: 製造指図を承認する
+      function: F-007
+      reads: [E-003]
+      writes: [E-003]
+      event: DE-002
+      change: changed
+      resolves: [EV-001-0013]
+      as_is_refs: [EV-001-0009]
+      description: 紙の押印に代えて画面で承認する。内容に誤りがあれば差し戻す。
+      next:
+        - {when: 承認する, to: BF-01-S05}
+        - {when: 差し戻す, to: BF-01-S04}
+    - {id: BF-01-S05, lane: SYS, type: system, action: 現品票を発行する, function: F-004, reads: [E-003], writes: [E-004], change: new, resolves: [EV-001-0002], end: true, basis: proposed, rationale: 製造指図の承認と同時にロットを採番するため。, description: ロットを採番し、バーコード付きの現品票を印刷する。}
+    - {id: BF-01-S06, lane: AC-01, type: task, via: system, action: 在庫を引き当てる, function: F-002, reads: [E-005], writes: [E-005], change: changed, resolves: [EV-001-0001], as_is_refs: [EV-001-0005], end: true}
+  removed_steps:
+    - {action: 所要量を表計算で集計する, reason: 所要量計算をシステムで行うため, as_is_refs: [EV-001-0001]}
+    - {action: 製造指図を印刷して押印する, reason: 承認を画面で行うため, as_is_refs: [EV-001-0009]}
+- id: BF-02
+  name: ロットの追跡
+  trigger: 現場で不良が見つかった
+  outcome: 不良ロットの製造指図と受注が特定される
+  goals: [G-02]
+  frequency: 不良発生のつど（月に数件）
+  lanes: [AC-02, SYS]
+  start: BF-02-S01
+  basis: grounded
+  refs: [EV-001-0002, EV-001-0004]
+  status: draft
+  steps:
+    - {id: BF-02-S01, lane: AC-02, type: task, via: system, action: ロット番号で検索する, function: F-005, reads: [E-004], change: new, resolves: [EV-001-0002], next: [BF-02-S02], description: 現品票のバーコードを読み取ってロット番号を入力する。}
+    - {id: BF-02-S02, lane: SYS, type: system, action: 製造指図と受注を表示する, function: F-005, reads: [E-003, E-002], change: new, resolves: [EV-001-0002], end: true}
+- id: BF-03
+  name: 受注取消に伴う製造指図の取消
+  trigger: 販売管理システムで受注が取り消された
+  trigger_event: DE-003
+  outcome: 未着手の製造指図が取り消され、着手済みのものは現場と中止を調整する
+  goals: [G-03]
+  frequency: 受注取消のつど（月に約20件）
+  lanes: [XS-01, SYS, AC-01, AC-02]
+  start: BF-03-S01
+  basis: inferred
+  refs: [EV-001-0010, EV-001-0011]
+  status: draft
+  steps:
+    - {id: BF-03-S01, lane: XS-01, type: event, action: 受注取消を連携する, event: DE-003, writes: [E-002], change: new, resolves: [EV-001-0011], next: [BF-03-S02]}
+    - {id: BF-03-S02, lane: SYS, type: system, action: 取消対象の製造指図を抽出する, function: F-008, reads: [E-002, E-003], change: new, resolves: [EV-001-0011], next: [BF-03-S03], description: 取り消された受注をもとにする製造指図を状態とあわせて一覧にする。}
+    - id: BF-03-S03
+      lane: AC-01
+      type: decision
+      via: system
+      action: 着手状況を確認する
+      function: F-009
+      reads: [E-003]
+      change: new
+      resolves: [EV-001-0011]
+      next:
+        - {when: 未着手, to: BF-03-S04}
+        - {when: 着手済み, to: BF-03-S05}
+    - {id: BF-03-S04, lane: AC-01, type: task, via: system, action: 製造指図を取り消す, function: F-009, writes: [E-003], change: new, resolves: [EV-001-0011], end: true}
+    - {id: BF-03-S05, lane: AC-01, type: task, via: manual, action: 製造現場担当と中止を調整する, change: new, resolves: [EV-001-0011], next: [BF-03-S06], basis: proposed, rationale: 着手済みの扱いが未決（Q-004）のため、人の判断に委ねる。}
+    - {id: BF-03-S06, lane: AC-02, type: task, via: manual, action: 作業を止めて仕掛品を保管する, change: new, resolves: [EV-001-0011], end: true, basis: proposed, rationale: 着手済みの扱いが未決（Q-004）のため、暫定の手順とする。}

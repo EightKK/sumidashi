@@ -1,0 +1,11 @@
+- {id: CQ-001, question: あるロットを製造した製造指図はどれか, goals: [G-02], path: [OT-004, LT-004, OT-003], answerable: true, basis: inferred, refs: [EV-001-0004], status: draft}
+- {id: CQ-002, question: あるロットのもとになった受注はどれか, goals: [G-02], path: [OT-004, LT-004, OT-003, LT-003, OT-002], answerable: true, basis: grounded, refs: [EV-001-0004], status: draft}
+- {id: CQ-003, question: ある受注から発行された製造指図はどれか, goals: [G-01], path: [OT-002, LT-003, OT-003], answerable: true, basis: inferred, refs: [EV-001-0003], status: draft}
+- {id: CQ-004, question: ある品目の製造指図はどれか, goals: [G-01], path: [OT-001, LT-002, OT-003], answerable: true, basis: inferred, refs: [EV-001-0005], status: draft}
+- {id: CQ-005, question: ある品目の在庫数量はいくつか, goals: [G-01], path: [OT-001, LT-005, OT-005], answerable: true, basis: inferred, refs: [EV-001-0005], status: draft}
+- {id: CQ-006, question: ある品目の受注はどれか, goals: [G-01], path: [OT-001, LT-001, OT-002], answerable: true, basis: inferred, refs: [EV-001-0003], status: draft}
+- {id: CQ-007, question: ある製造指図から作られたロットはどれか, goals: [G-02], path: [OT-003, LT-004, OT-004], answerable: true, basis: inferred, refs: [EV-001-0004], status: draft}
+- {id: CQ-008, question: あるロットの品目は何か, goals: [G-02], path: [OT-004, LT-004, OT-003, LT-002, OT-001], answerable: true, basis: inferred, refs: [EV-001-0004], status: draft}
+- {id: CQ-009, question: ある受注の品目の在庫はいくつか, goals: [G-01], path: [OT-002, LT-001, OT-001, LT-005, OT-005], answerable: true, basis: inferred, refs: [EV-001-0005], status: draft}
+- {id: CQ-010, question: あるロットを検査した担当者は誰か, goals: [G-02], path: [], answerable: false, reason: 検査の記録がモデルにない, question_ref: Q-002, basis: inferred, refs: [EV-001-0002], status: draft}
+- {id: CQ-011, question: ある受注が取り消されたとき、取り消すべき製造指図はどれか, goals: [G-03], path: [OT-002, LT-003, OT-003], answerable: true, basis: grounded, refs: [EV-001-0010], status: draft}

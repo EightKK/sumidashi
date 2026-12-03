@@ -1,0 +1,4 @@
+# Text files are stored and checked out with LF, so the repository reads the same on every platform
+* text=auto eol=lf
+*.png binary
+*.jpg binary

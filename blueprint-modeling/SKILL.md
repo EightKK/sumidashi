@@ -1,0 +1,145 @@
+---
+name: blueprint-modeling
+description: Designs the upstream blueprint of a new or renewed business system as a structured, cross-referenced model - system overview, glossary (ubiquitous language), conceptual data model, domain model, to-be business flows, function list, and ontology with competency questions. Use whenever the user asks for 概念データモデル, ドメインモデル, ToBe業務フロー, 機能一覧, 用語集, オントロジー or システム概要, or wants requirements and analysis turned into a system design, even if only one of these artifacts is named. Needs the evidence base from blueprint-intake (runs it first when materials exist but `blueprint/evidence/` does not); hand results to blueprint-publish for HTML.
+---
+
+# Blueprint Modeling
+
+Second of three skills: blueprint-intake (evidence) → **blueprint-modeling** (structured model) → blueprint-publish (Japanese HTML site).
+
+You write YAML; code checks it and renders it later. The YAML under `blueprint/model/` is the single source of truth. This keeps seven artifacts consistent with each other, which is where model-written design documents usually fail: each looks fine alone and they disagree in detail.
+
+## Before starting
+
+1. Read `blueprint/state.md`, `profile.yaml`, `evidence/_index.yaml`, `questions.yaml`. Load individual evidence files only when you need the detail.
+2. If there is no evidence base, run blueprint-intake first. If the user gave only a short brief and no materials, register the brief as the next free source ID (or as `S-USER` evidence when it came in the conversation), then continue here.
+3. Read `references/schema.md`. It defines every field, enum and ID used below; this file explains how to think, schema.md says what to write.
+4. Copy `scripts/validate.py` from this skill to `blueprint/tools/validate.py` (overwrite when the copy's `VERSION` is older). Do not write your own validator.
+
+## Language policy
+
+- YAML keys, IDs and enum values are English. Every human-readable value is Japanese, written directly in Japanese, not translated.
+- Use the glossary's preferred term everywhere once it exists. One concept, one word.
+- Names are noun phrases (製造指図). Flow steps and functions are object + verb (製造指図を発行する). Domain events are past or passive (製造指図が発行された). Definitions are one or two plain sentences ending in 。 that say what the thing is, not what it is used for.
+- Avoid translation-style phrasing: 〜できる, not 〜することができる; 〜で, not 〜において; drop obvious subjects such as 本システムは; no more than two の in a row. blueprint-publish holds the full style rules.
+- `en` and `api_name` are the only English text. They exist for later implementation naming.
+
+## Common fields
+
+Every model item carries `id`, `basis`, `refs`, `rationale`, `status` (schema.md section 3).
+
+- `basis`: `grounded` (evidence states it), `inferred` (reasonable reading of evidence), `proposed` (your design decision). Be honest. A to-be design legitimately contains many `proposed` items; hiding them as `grounded` removes exactly the items a reviewer most needs to see.
+- `refs` cite `EV` IDs. A decision the user made in conversation is cited through its `S-USER` record (`EV-USER-####`), so it is `grounded`, not `proposed`. If the record does not exist yet, add it to `evidence/S-USER.yaml` first.
+- `status`: `draft` → `reviewed` when the user approves the gate covering the file (set it on every item of that file). Any later change to an item's meaning returns it to `draft`. To drop an item, set `retired`; IDs are never deleted, reused or renumbered.
+
+## Is the user present?
+
+Assume the user is present. Treat them as absent only when the session is non-interactive (headless or scheduled run) or the user said in this conversation to proceed without checkpoints. A slow reply is not absence; when unsure, stop and ask.
+
+## Stages and gates
+
+Work in this order; each stage feeds the next.
+
+| Stage | File | Gate (standard / full) | Gate (light) |
+|---|---|---|---|
+| 1. Overview | `model/overview.yaml` | 1 | 1 |
+| 2. Glossary | `model/glossary.yaml` | 1 | 1 |
+| 3. Conceptual data model | `model/concepts.yaml` | 2 | 1 |
+| 4. Domain model | `model/domain.yaml` | 2 | 1 |
+| 5. To-be business flows | `model/flows.yaml` | 3 | 2 |
+| 6. Function list | `model/functions.yaml` | 3 | 2 |
+| 7. Ontology and competency questions | `model/ontology.yaml`, `model/cq.yaml` | 4 | 2 |
+
+After writing a stage, run `python blueprint/tools/validate.py blueprint --stage N` with N = that stage, and fix every error. References to IDs of later stages (a flow step naming `F-014` before functions exist) are reported as forward-reference warnings, not errors; they must resolve by stage 7.
+
+At each gate: run the validator, then show the user a short Japanese digest of what was decided, what is `proposed`, the warnings worth their attention, and the open questions. Wait for an actual user reply. Record approval in `state.md`, set the gate's items to `reviewed`, and turn any answers into `S-USER` evidence and `questions.yaml` updates. If the user is absent, continue and list unreviewed stages in `state.md`.
+
+When a later stage exposes a flaw in an earlier one, fix the earlier file and rerun the validator for that stage. Never patch around it downstream.
+
+### 1. Overview
+
+`purpose`, `background`, `problems` (`PR-##` from `pain` evidence), `goals` (`G-##`, each tied to problems, with a measurable `indicator` where evidence allows), `scope.in`, `scope.out`, `actors` (`AC-##`), `external_systems` (`XS-##`), `constraints`, `nfr_highlights`, `principles` (design decisions that bind later stages).
+
+State `scope.out` explicitly. Unstated exclusions return later as scope creep.
+
+### 2. Glossary
+
+Resolve the term clusters from intake: choose one preferred term per concept, keep the others as `aliases`, and list words that must not be used for this meaning in `avoid`.
+
+- Prefer the word the people on the floor already use over a textbook word.
+- Where one word carries two meanings, make two entries with the same `term`, distinct `qualifier`s (「ロット（製造）」「ロット（購買）」) and, by stage 4, a `context` each. The qualifier is how readers and the site's auto-links tell them apart.
+- `reading` in hiragana is required; it drives the 五十音 index and search.
+- An alias may not be another entry's preferred term. The validator flags alias and avoid words in any name or description, except where they occur inside a longer preferred term (製造指図 does not trip the alias 指図).
+
+### 3. Conceptual data model
+
+Conceptual level only: business things and how they relate. No physical tables, surrogate keys or data types.
+
+- Classify each entity as `resource` (things that persist: 品目, 設備, 取引先) or `event` (things that happen at a point in time: 受注, 製造指図, 検査). Events have `occurs_at` and a relationship to at least one resource. A candidate that is hard to classify is usually two entities, or a state of another entity.
+- `name` equals its glossary term. List the business attributes under `attributes` (`key: true` for identifying ones), each with a one-sentence `description`; add `values` for code attributes (区分値) and an `example` where the format is not obvious. Attributes live here, not in the ontology, so that every property later traces to the conceptual model. Record `volume` (how many exist or occur) when evidence gives it.
+- Where the business cares about status, list `states` and the `transitions` between them with what triggers each (`by`: a function, an event, or a short Japanese phrase). Evidence of kind `state` belongs here.
+- Prefer recording a new event over updating an attribute in place when the business cares about history (状態変更, 数量訂正).
+- Relationships read 「from は to を verb」. `optional.from: true` means a `from` instance may exist with no related `to`; `optional.to` is the reverse. Decide both sides; the ER diagram needs them.
+- Resolve N:M with a named association entity when the association has its own attributes.
+- As-is tables are evidence, not the answer. Do not copy legacy structure without asking whether the to-be business still needs it.
+
+### 4. Domain model
+
+`contexts` (`BC-##`), `context_map` (`CM-##`), `aggregates` (`AG-##`), `events` (`DE-###`), `policies` (`PL-##`).
+
+- Contexts: language models tend to cut contexts too fine. Start from where the language or the owning team changes; three to seven contexts fit most systems; merge contexts that cannot be explained separately in one sentence each. Every entity belongs to exactly one context. Shared concepts are referenced by ID, not duplicated.
+- Aggregates: boundaries are the least reliable part of machine-drafted domain models, so mark each `review: required` until the user confirms it, and state the invariant that justifies the boundary. No invariant means no aggregate.
+- Events: name in past or passive form; `raised_by` an aggregate, a flow step or a function; `consumers` are policies, contexts or external systems.
+- Policies: 「〜されたら〜する」 reactions linking an event (`when`) to a following action (`action`: a function).
+
+### 5. To-be business flows
+
+One flow per business outcome, written as swimlane data. See schema.md for every field.
+
+- Design the to-be, not a transcript of the as-is. Every flow names the goals it serves. If nothing in a flow changes, say so in `change_summary` instead of inventing change.
+- Lanes are actors, external systems or `SYS` (the new system). Every step in an actor lane says `via: system | manual | paper`; this is how a reader sees which person steps use the system.
+- `start` names the first step. Every step has `next`, or `end: true` if the flow ends there. Decisions branch with `{when, to}`.
+- Link flows through events: when a flow starts because another flow raised an event, set `trigger_event`.
+- `new` and `changed` steps point to the pain evidence they resolve (`resolves`). `changed` and `kept` steps cite the as-is evidence they are compared with (`as_is_refs`). For a renewal, this is the as-is baseline: without it, `kept` and `changed` are unverifiable claims.
+- Keep a flow to roughly 7-15 steps; split by outcome when longer. Cover exception paths that evidence mentions (取消, 差戻し, 不良): a send-back is a `next` to an earlier step, and the site draws it as a loop.
+- Give each step a short `description` when the action alone does not say what happens (what is checked, what is decided, what is handed over), and the flow a `frequency`. These are what make the published flow readable to the people who do the work.
+- Put removed steps in `removed_steps` with the reason and their as-is evidence, so readers see what disappears.
+
+### 6. Function list
+
+Derive functions from flow steps, not from imagination: collect the steps that touch the system, merge those that are the same capability, then add supporting functions (マスタ保守, 権限, 連携, 帳票) that flows imply, with `supporting: true` and a reason. Screens and reports found in evidence are a cross-check: each should map to a function or be explained.
+
+- A function's `steps` and the steps' `function` must agree in both directions.
+- The function's `entities` CRUD map covers everything its steps read (R) or write (C or U).
+- A `proposed` function names the goals it serves.
+- Write `inputs`, `outputs` and `rules` (one business rule per sentence) wherever evidence or the flow gives them. A function list without them is a list of names; with them it is the start of a specification.
+
+### 7. Ontology and competency questions
+
+A lightweight, property-graph ontology in the manner of object, link and action types. It is the operational view of the same model, so derive it; do not model a second time.
+
+- Object types come from entities; each property names the entity `attribute` it comes from, or is a `reference` to another object type. A status property uses `from_states: true` so its values stay equal to the entity's states.
+- Link types come from relationships and must match their direction.
+- Action types come from functions. Every function whose `entities` has C, U or D gets at least one action type; a function the system runs by itself gets `actors: []`. Take `effects` from that CRUD (C → `create`, U → `modify`, D → `delete`) instead of writing them by hand, and add only what the CRUD cannot tell: name, actors, parameters, preconditions and the events raised. When one function has several actions (approve and send back), split its CRUD between them so that together they cover all of it.
+- `api_name`: PascalCase for object types, camelCase for properties and actions, unique.
+- Add taxonomy (`is_a`) only where evidence shows real subtypes.
+
+Write `cq.yaml` before finalizing: 10-30 questions real users would ask of the data, taken from goals, pains, screens and reports in evidence. For each, write the `path` of object and link types that answers it. A question with no path is a hole in the model: fix the model, or set `answerable: false` with the `reason` and a `question_ref` to a new entry in `questions.yaml`. Unanswerable questions are valuable output, not failures to hide.
+
+Then read the cross-checks the validator prints, because each points at a different layer:
+
+- A question with no path: the conceptual data model (or domain model) lacks something.
+- An entity no function creates: a missing function or flow step, or data that comes from outside (say which, in `questions.yaml` or the overview's constraints).
+- An object type no question reaches: a missing question, often for a goal, or a type nobody needs. Add the question (`basis: proposed` with a `rationale` when evidence does not ask it) or tell the user why the type stays.
+
+## Validator
+
+`blueprint/tools/validate.py` (from this skill; Python with PyYAML). It prints one line per problem (`ERROR` or `WARN`, file, ID, message), exits 1 on errors, and writes `model/_report.yaml` for blueprint-publish. schema.md section 6 lists every rule.
+
+- Errors are fixed, never suppressed.
+- Warnings are triaged: fix them, or tell the user why they stand (a single-source item the user confirmed, an entity read only by a supporting function).
+- If a rule is wrong for this project, say so to the user; change the skill's validator rather than a project copy, so the next project benefits.
+
+## Finishing
+
+Run the validator at `--stage 7` with zero errors. Update `state.md` with stage status, gate approvals and remaining open questions. Tell the user in Japanese, briefly: item counts per artifact, share of `grounded` / `inferred` / `proposed`, unanswerable competency questions, aggregates awaiting review, and open questions. Then offer blueprint-publish for the HTML site.

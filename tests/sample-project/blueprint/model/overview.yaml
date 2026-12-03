@@ -1,0 +1,28 @@
+purpose: 受注の確定から製造指図の発行、現品票の発行、ロットの追跡までを一つのシステムで扱い、指図発行を早める。
+background: 現行は所要量を表計算で集計しており、指図発行まで2〜3日かかる。承認は紙の押印で行い、配布が半日遅れることもある。不良が出たときにロットから受注をたどる作業には半日かかり、受注の取消が現場に伝わらず不要な製造をしたこともある。
+problems:
+  - {id: PR-01, statement: 所要量の集計が手作業で、指図発行まで2〜3日かかる, basis: grounded, refs: [EV-001-0001, EV-001-0013], status: draft}
+  - {id: PR-02, statement: ロットから受注をたどるのに半日かかる, basis: grounded, refs: [EV-001-0002], status: draft}
+  - {id: PR-03, statement: 受注の取消が現場に伝わらず、不要な製造が起きる, basis: grounded, refs: [EV-001-0011], status: draft}
+goals:
+  - {id: G-01, statement: 製造指図を早く発行する, indicator: 受注確定から製造指図発行まで1営業日以内, problems: [PR-01], basis: grounded, refs: [EV-001-0003], status: draft}
+  - {id: G-02, statement: ロットから受注をすぐに照会できる, indicator: 照会は画面操作1回で完了する, problems: [PR-02], basis: grounded, refs: [EV-001-0004], status: draft}
+  - {id: G-03, statement: 取り消された受注の製造を止める, indicator: 受注取消の当日中に未着手の製造指図をすべて取り消す, problems: [PR-03], basis: inferred, refs: [EV-001-0010, EV-001-0011], status: draft}
+scope:
+  in: [所要量計算, 製造指図の発行と承認, 現品票の発行, ロットの追跡照会, 受注取消に伴う製造指図の取消, 品目マスタの保守]
+  out: [受注登録（販売管理システムで行う）, 原価計算, 検査結果の記録（未決事項Q-002）]
+actors:
+  - {id: AC-01, name: 生産管理担当, role: 所要量を確認し製造指図を発行する, kind: person, basis: grounded, refs: [EV-001-0005], status: draft}
+  - {id: AC-02, name: 製造現場担当, role: 現品票を受け取り、不良時にロットを照会する, kind: person, basis: inferred, refs: [EV-001-0002, EV-001-0006], status: draft}
+  - {id: AC-03, name: 生産管理課長, role: 製造指図を承認する, kind: person, basis: grounded, refs: [EV-001-0009], status: draft}
+external_systems:
+  - {id: XS-01, name: 販売管理システム, exchanges: 確定受注・受注取消, direction: in, basis: grounded, refs: [EV-001-0007], status: draft}
+constraints:
+  - 受注は販売管理システムから受け取り、このシステムでは登録しない
+  - 品目マスタは新システムで保守する
+nfr_highlights:
+  - "製造指図は月に約1,200件発行される"
+  - 現品票はバーコードで読み取れること
+principles:
+  - 見込生産の製造指図も受注と同じ手順で発行する
+  - 承認は画面で行い、紙の押印をやめる

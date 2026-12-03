@@ -1,0 +1,6 @@
+system_name: 生産指示システム
+purpose_hint: 受注から製造指図の発行とロット追跡までを一つのシステムで扱う
+scope_hint: 製造指図の発行、現品票の発行、ロットの追跡
+stakeholders: [生産管理課, 製造課]
+depth: light
+style: dearu

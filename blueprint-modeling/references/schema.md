@@ -1,0 +1,390 @@
+# Blueprint schema
+
+The single definition of every file under `blueprint/`. `validate.py` (this skill) and `check_intake.py` (blueprint-intake) implement exactly these rules; `build.py` (blueprint-publish) reads them. When this file and a script disagree, the script is the bug.
+
+Conventions:
+
+- Keys, IDs and enum values are ASCII. Human-readable values are Japanese.
+- **R** = required, **O** = optional, **C** = conditionally required (condition stated).
+- `[X]` = list of X. `ID(P)` = an existing ID with prefix `P`.
+- IDs are never reused and never renumbered. To drop an item, set `status: retired` and keep it.
+- Quote any string in a flow-style list (`[...]`) that contains a comma, colon or `#`: `[製造指図は月に約1,200件発行される]` silently becomes two items, 「製造指図は月に約1」 and 「200件発行される」. Block-style lists (`- ...`) are safer for prose.
+
+## Contents
+
+1. ID formats
+2. Intake files: `sources/index.yaml`, `evidence/*.yaml`, `evidence/_index.yaml`, `questions.yaml`
+3. Common model fields
+4. Model files: overview, glossary, concepts, domain, flows, functions, ontology, cq
+5. Stages and forward references
+6. Validator rules (errors and warnings)
+
+## 1. ID formats
+
+| Prefix | Item | Regex | Owner stage |
+|---|---|---|---|
+| `S` | source | `^S-(\d{3,}\|USER)$` | intake |
+| `EV` | evidence record | `^EV-(\d{3,}\|USER)-\d{4,}$` (middle part = source number) | intake |
+| `Q` / `A` / `C` | question / assumption / conflict | `^[QAC]-\d{3,}$` | all |
+| `PR` | problem | `^PR-\d{2,}$` | 1 |
+| `G` | goal | `^G-\d{2,}$` | 1 |
+| `AC` | actor | `^AC-\d{2,}$` | 1 |
+| `XS` | external system | `^XS-\d{2,}$` | 1 |
+| `T` | term | `^T-\d{3,}$` | 2 |
+| `E` | entity | `^E-\d{3,}$` | 3 |
+| `R` | relationship | `^R-\d{3,}$` | 3 |
+| `BC` | bounded context | `^BC-\d{2,}$` | 4 |
+| `CM` | context map relation | `^CM-\d{2,}$` | 4 |
+| `AG` | aggregate | `^AG-\d{2,}$` | 4 |
+| `DE` | domain event | `^DE-\d{3,}$` | 4 |
+| `PL` | policy | `^PL-\d{2,}$` | 4 |
+| `BF` | business flow | `^BF-\d{2,}$` | 5 |
+| step | flow step | `^BF-\d{2,}-S\d{2,}$` | 5 |
+| `F` | function | `^F-\d{3,}$` | 6 |
+| `OT` / `LT` / `AT` | object / link / action type | `^(OT\|LT\|AT)-\d{3,}$` | 7 |
+| `CQ` | competency question | `^CQ-\d{3,}$` | 7 |
+
+Evidence IDs carry their source number (`EV-007-0041` belongs to `S-007`), so parallel workers never collide and need no ID ranges. `S-USER` holds what the user said in the conversation and at gates.
+
+## 2. Intake files
+
+### `sources/index.yaml` — list of sources
+
+| Field | | Values / meaning |
+|---|---|---|
+| `id` | R | `S-###` or `S-USER` |
+| `path` | R | path relative to project root; `conversation` for `S-USER` |
+| `kind` | R | `document` `spreadsheet` `slide` `code` `schema` `data` `requirement` `notes` `image` `diagram` `other` |
+| `tense` | R | `as-is` `to-be` `mixed` `unknown` |
+| `authority` | R | `high` `medium` `low` |
+| `dated` | O | `YYYY-MM` or `YYYY-MM-DD`; omit when unknown, never guess |
+| `summary` | R | one Japanese line |
+| `status` | R | `pending` `extracted` `skipped` |
+| `skip_reason` | C | required when `status: skipped` |
+| `derived_from` | O | `ID(S)`: this source is mechanical output of another source |
+| `version_of` | O | `ID(S)`: another version of the same document |
+| `superseded_by` | O | `ID(S)`: a newer version exists; evidence from this source loses conflicts against it |
+| `members` | O | `[path]` when one source groups many files (a code module, a folder of forms) |
+| `sensitivity` | O | `normal` (default) `restricted`: restricted sources are listed but their quotes are not published |
+
+### `evidence/S-###.yaml` — list of evidence records, one file per source
+
+| Field | | Values / meaning |
+|---|---|---|
+| `id` | R | `EV-<source number>-####` |
+| `source` | R | `ID(S)`, equal to the file's source |
+| `locator` | R | `file:line`, page, slide, `sheet!cell`, `table.column`, or for `S-USER` the gate and date |
+| `kind` | R | `term` `actor` `external-system` `entity` `attribute` `relationship` `state` `rule` `event` `task` `function` `screen` `report` `interface` `pain` `goal` `constraint` `nfr` `volume` `decision` |
+| `statement` | R | one fact, Japanese |
+| `quote` | O | short verbatim excerpt; never personal data or secrets |
+| `tense` | R | `as-is` `to-be` `mixed` `unknown` |
+| `confidence` | R | `grounded` (stated) `inferred` (reasonable reading) |
+
+### `evidence/_index.yaml` — consolidation
+
+Keys: `term_clusters` (`[{terms: [..], note, evidence: [EV]}]`), `entity_candidates`, `actor_candidates`, `flow_candidates`, `function_candidates`, `screen_candidates`, `report_candidates` (each `[{name, evidence: [EV], single_source: bool}]`), `pains`, `goals` (`[{group, evidence: [EV]}]`).
+
+### `questions.yaml` — list of open items
+
+| Field | | Values / meaning |
+|---|---|---|
+| `id` | R | prefix by type: `Q-` question, `A-` assumption, `C-` conflict |
+| `type` | R | `question` `assumption` `conflict` (must match the prefix) |
+| `topic` | R | short Japanese label |
+| `detail` | R | Japanese |
+| `evidence` | O | `[ID(EV)]` |
+| `recommendation` | C | required for `conflict` and `assumption` |
+| `ask` | C | required for `question` and `conflict`: one question answerable in a sentence |
+| `severity` | R | `blocking` `expected` |
+| `status` | R | `open` `answered` `assumed` `closed` |
+| `answer` | C | required when `answered`: the decision, Japanese |
+| `answered_by` | C | required when `answered`: role or name as the user gave it |
+| `answered_at` | C | required when `answered`: `YYYY-MM-DD` |
+| `answer_evidence` | C | required when `answered`: `ID(EV)` in `S-USER`, so model items can cite the answer |
+| `cq` | O | `ID(CQ)` when the item comes from an unanswerable competency question |
+
+## 3. Common model fields
+
+Every model item (everything with an ID in section 4, except flow steps) carries:
+
+| Field | | Meaning |
+|---|---|---|
+| `id` | R | see section 1 |
+| `basis` | R | `grounded` (evidence states it) `inferred` (reading of evidence) `proposed` (design decision) |
+| `refs` | C | `[ID(EV)]`; required and non-empty unless `basis: proposed` |
+| `rationale` | C | required when `basis: proposed`; one Japanese sentence |
+| `status` | R | `draft` `reviewed` `retired` |
+
+`reviewed` is set per item when the user approves the gate that covers its file. Items changed after approval go back to `draft`. `retired` items stay in the file and may not be referenced by non-retired items.
+
+Flow steps carry `basis`/`refs`/`rationale` optionally; when omitted they inherit from the flow.
+
+## 4. Model files
+
+### `model/overview.yaml` (stage 1)
+
+```yaml
+purpose: ...            # R, Japanese prose
+background: ...         # R
+problems:               # R, [item] with common fields
+  - {id: PR-01, statement: ..., basis: grounded, refs: [EV-003-0012], status: draft}
+goals:                  # R
+  - {id: G-01, statement: ..., indicator: ..., problems: [PR-01], basis: ..., refs: [...], status: draft}
+scope: {in: [..], out: [..]}   # R, both lists non-empty
+actors:                 # R
+  - {id: AC-01, name: ..., role: ..., kind: person, ...common}   # kind: person | organization | system-role
+external_systems:       # O
+  - {id: XS-01, name: ..., exchanges: ..., direction: in, ...common}   # direction: in | out | both
+constraints: [..]       # O, Japanese strings
+nfr_highlights: [..]    # O
+principles: [..]        # O
+```
+
+`indicator` is O; write it when evidence allows a measurable target.
+
+### `model/glossary.yaml` (stage 2) — list
+
+| Field | | |
+|---|---|---|
+| `term` | R | preferred word |
+| `qualifier` | C | required when two entries share the same `term`; shown as 「term（qualifier）」 |
+| `reading` | R | hiragana only (ー and ・ allowed) |
+| `en` | O | English name for implementation |
+| `aliases` | O | words people also use for this meaning |
+| `avoid` | O | words that must not be used for this meaning |
+| `definition` | R | one or two sentences ending in 。 |
+| `context` | O | `ID(BC)`; required (by stage 4) when `qualifier` is set |
+| `related` | O | `[ID(T)]` |
+
+An alias may not equal another entry's `term`.
+
+### `model/concepts.yaml` (stage 3)
+
+```yaml
+entities:
+  - id: E-005
+    name: 製造指図              # R, must equal glossary term (with qualifier if any)
+    term: T-020                # R
+    kind: event                # R: resource | event
+    description: ...           # R
+    attributes:                # R, at least one
+      - {name: 指図番号, key: true, description: ..., example: WO-260412-007, term: T-021}   # all but name: O
+      - {name: 状態, description: ..., values: [発行済, 着手, 完了, 取消]}   # values: O, code values (区分値)
+      - {name: 発行日時}
+    occurs_at: 発行日時         # C: required for event; must be an attribute name
+    volume: 月に約1,200件        # O: how many exist or occur (規模)
+    states: [発行済, 着手, 完了, 取消]   # O
+    transitions:               # O; from/to must be in states; from: null = initial
+      - {from: null, to: 発行済, by: F-015}   # by: ID(F) or ID(DE) or Japanese text
+    basis: grounded
+    refs: [...]
+    status: draft
+relationships:
+  - id: R-011
+    from: E-005
+    to: E-001
+    verb: 対象とする           # R, read as 「from は to を verb」
+    cardinality: "N:1"        # R: 1:1 | 1:N | N:1 | N:M
+    optional: {from: false, to: true}
+    # optional.from: true = a `from` instance may exist with no related `to`
+    # optional.to:   true = a `to` instance may exist with no related `from`
+    basis: grounded
+    refs: [...]
+    status: draft
+```
+
+### `model/domain.yaml` (stage 4)
+
+```yaml
+contexts:
+  - {id: BC-01, name: ..., responsibility: ..., classification: core, entities: [E-005], terms: [T-020], ...common}
+context_map:
+  - {id: CM-01, from: BC-01, to: BC-02, relation: customer-supplier, crossing: ..., ...common}
+aggregates:
+  - id: AG-01
+    name: ...
+    context: BC-01
+    root: E-005
+    members: [E-006]          # O; entities besides the root
+    invariants:               # R, non-empty
+      - {statement: ..., refs: [EV-...]}   # refs O when the aggregate is proposed
+    review: required          # required | done
+    ...common
+events:
+  - {id: DE-004, name: 製造指図が発行された, raised_by: AG-01, payload: [..], consumers: [PL-01, BC-02], ...common}
+policies:
+  - {id: PL-01, name: ..., when: DE-004, then: ..., action: F-020, context: BC-02, ...common}
+```
+
+- `classification`: `core` `supporting` `generic`.
+- `relation`: `customer-supplier` `conformist` `anticorruption-layer` `shared-kernel` `published-language` `partnership`.
+- `raised_by`: `ID(AG)`, a flow step ID, or `ID(F)`. `consumers`: `[ID(PL) | ID(BC) | ID(XS)]`. `action`: `ID(F)` or `ID(AT)` (O).
+
+### `model/flows.yaml` (stage 5) — list of flows
+
+```yaml
+- id: BF-03
+  name: 製造指図の発行
+  trigger: 受注が確定した          # R, Japanese
+  trigger_event: DE-002           # O: the event that starts this flow (links flows)
+  outcome: ...                    # R
+  goals: [G-02]                   # R, non-empty
+  frequency: 受注確定のつど（1日に約60件）   # O: how often the flow runs
+  lanes: [AC-02, AC-05, SYS]      # R: ID(AC) | ID(XS) | SYS (= the new system)
+  start: BF-03-S01                # R
+  change_summary: ...             # O: say so here when nothing in the flow changes
+  steps:
+    - id: BF-03-S01
+      lane: SYS
+      type: system                # task | system | decision | event | wait
+      action: 所要量を計算する
+      description: ...            # O: one or two sentences on what happens in this step
+      via: system                 # C: required on steps in an AC lane: system | manual | paper
+      function: F-014             # C: required when type is system, lane is SYS, or via is system
+      reads: [E-001]
+      writes: [E-006]
+      event: DE-003               # O: event raised or awaited (required for type: event)
+      next: [BF-03-S02]           # C: required unless end: true
+      end: false                  # O: true marks a final step (and then next is forbidden)
+      change: new                 # R: new | changed | kept
+      resolves: [EV-002-0033]     # O: pain evidence this step addresses
+      as_is_refs: [EV-007-0041]   # C: expected for changed and kept (warning when missing)
+    - id: BF-03-S02
+      lane: AC-02
+      type: decision
+      via: system
+      function: F-016
+      action: 所要量を確認する
+      change: changed
+      next:
+        - {when: 在庫で充足する, to: BF-03-S05}
+        - {when: 不足がある, to: BF-03-S03}
+  removed_steps:                  # O
+    - {action: ..., reason: ..., as_is_refs: [EV-...]}
+  ...common
+```
+
+`next` is either a list of step IDs or a list of `{when, to}`; a `decision` step uses `{when, to}` with at least two branches.
+
+### `model/functions.yaml` (stage 6) — list
+
+| Field | | |
+|---|---|---|
+| `name` | R | noun phrase |
+| `category` | R | subsystem or context name, Japanese |
+| `context` | R | `ID(BC)` |
+| `type` | R | `screen` `batch` `report` `interface` `api` `other` |
+| `summary` | R | sentence ending in 。 |
+| `actors` | O | `[ID(AC)]` |
+| `steps` | C | `[step ID]`; required non-empty unless `supporting: true` |
+| `supporting` | O | true for functions flows imply but no step names (マスタ保守, 権限, 連携, 帳票) |
+| `supporting_reason` | C | required when `supporting: true` |
+| `entities` | O | map `ID(E)` → letters from `CRUD` |
+| `external_systems` | O | `[ID(XS)]` |
+| `goals` | C | `[ID(G)]`; required when `basis: proposed` |
+| `inputs` | O | `[text]`: what the function takes (画面の入力項目、受け取るデータ) |
+| `outputs` | O | `[text]`: what it produces (帳票、更新結果、送るデータ) |
+| `rules` | O | `[text]`: business rules it applies, one sentence each ending in 。 |
+| `frequency` | O | how often it runs or is used |
+| `priority` | R | `must` `should` `could` |
+| `change` | R | `new` `changed` `kept` |
+| `notes` | O | |
+
+Consistency: every step that names a function appears in that function's `steps`, and vice versa. The function's `entities` covers every entity its steps read (R) or write (C or U).
+
+### `model/ontology.yaml` (stage 7)
+
+```yaml
+object_types:
+  - id: OT-005
+    name: 製造指図
+    api_name: WorkOrder           # R, PascalCase, unique
+    entity: E-005                 # R
+    title_property: 指図番号       # R, a property name
+    is_a: OT-001                  # O, only with evidence of real subtypes
+    properties:
+      - {name: 指図番号, api_name: workOrderNo, type: string, attribute: 指図番号}
+      - {name: 状態, api_name: status, type: enum, values: [発行済, 着手, 完了, 取消], from_states: true}
+      - {name: 品目, api_name: item, type: reference, target: OT-001}
+    ...common
+link_types:
+  - {id: LT-011, name: 対象とする, inverse_name: 指図される, from: OT-005, to: OT-001, cardinality: "N:1", relationship: R-011, ...common}
+action_types:
+  - id: AT-007
+    name: 製造指図を発行する
+    api_name: issueWorkOrder      # R, camelCase, unique
+    function: F-015               # R
+    actors: [AC-02]
+    parameters: [品目, 指図数量, 納期]
+    preconditions: [..]
+    effects: [{create: OT-005}, {raise: DE-004}]   # keys: create | modify | delete | raise
+    ...common
+```
+
+- Property `type`: `string` `number` `date` `datetime` `boolean` `enum` `reference`. `values` required for `enum`; `target` (`ID(OT)`) required for `reference`.
+- Property `api_name`: camelCase, unique within the object type.
+- `attribute` (O) names the entity attribute the property comes from. Properties without `attribute` (other than `reference`) produce a warning: attributes belong in `concepts.yaml`.
+- `from_states: true` requires `values` to equal the entity's `states` exactly.
+- A link type's `from`/`to` object types must be the object types of the relationship's `from`/`to` entities.
+
+### `model/cq.yaml` (stage 7) — list
+
+```yaml
+- id: CQ-004
+  question: あるロットを消費した製造指図はどれか
+  goals: [G-03]
+  path: [OT-009, LT-021, OT-005]   # alternating OT, LT, OT, ...; empty when unanswerable
+  answerable: true
+  reason: ...                      # C: required when answerable is false
+  question_ref: Q-031              # C: required when answerable is false
+  ...common
+```
+
+A path is connected when each link type joins the object types on either side of it (either direction).
+
+### `model/narrative.yaml` (publish) — prose only
+
+`pages: {index: .., actors: .., changes: .., glossary: .., data-model: .., domain-model: .., ontology: .., flows: .., functions: .., traceability: .., issues: .., sources: ..}`: one lead paragraph per page, shown under the page title. Background, purpose and principles live in `overview.yaml` only; do not repeat them here.
+
+### `model/_report.yaml` — written by the validator
+
+`stage`, `errors`, `warnings` (list of strings), `counts` (per artifact), `basis` (counts), `status` (counts), `unanswerable_cq` ([ID]), `aggregates_review_required` ([ID]).
+
+## 5. Stages and forward references
+
+| Stage | File | Gate (standard) | Gate (light) |
+|---|---|---|---|
+| 1 | overview | 1 | 1 |
+| 2 | glossary | 1 | 1 |
+| 3 | concepts | 2 | 1 |
+| 4 | domain | 2 | 1 |
+| 5 | flows | 3 | 2 |
+| 6 | functions | 3 | 2 |
+| 7 | ontology, cq | 4 | 2 |
+
+`validate.py --stage N` checks files up to stage N. A reference to an ID whose owner stage is greater than N is a warning ("forward reference"), not an error; at stage 7 every reference must resolve. Checks that need a later file (entity in exactly one context, function on every system step) start at the stage that owns that file.
+
+## 6. Validator rules
+
+Errors (exit 1):
+
+- YAML parse failure; duplicate ID anywhere; ID not matching its regex; missing required or conditionally required field; value outside its enum.
+- Reference to an ID that does not exist, or to a `retired` item from a live item.
+- `basis` other than `proposed` with empty `refs`; `proposed` without `rationale`.
+- Glossary: `reading` not hiragana; same `term` twice without distinct `qualifier`s; alias equal to another entry's term.
+- Entity `name` differs from its term; `event` without `occurs_at` in its attributes or without a relationship to a `resource`; transition state not in `states`.
+- Entity in zero or several contexts (from stage 4); aggregate without invariants.
+- Flow: `start` missing; step lane not in `lanes`; `next` target outside the flow; step unreachable from `start`; step with neither `next` nor `end: true`; step with both; decision with fewer than two branches; AC-lane step without `via`; system step without `function` (from stage 6).
+- Function: no steps and not `supporting`; `supporting` without reason; `steps` and step `function` disagree; `entities` missing an entity its steps read or write; `proposed` without `goals`. Warning: an entity that no function creates (C).
+- Ontology: object type without `entity`; link type without `relationship` or not matching it; `api_name` format or uniqueness; enum without `values`; reference without `target`; `from_states` values differ from entity states; competency question path not connected; `answerable: false` without `reason` and `question_ref`. Warnings: a write in a function's CRUD (C, U, D) missing from the effects of its action types; a function that writes but has no action type; an effect the function's CRUD does not have; an object type that no answerable question's path reaches.
+- Questions: `answered` without `answer`, `answered_by`, `answered_at`, `answer_evidence`.
+
+Warnings (printed, exit 0):
+
+- Forward references (see section 5).
+- Orphans: term referenced by nothing and appearing in no name or description; entity in no flow step; goal served by no flow; actor in no lane; object type for no entity (entity without object type at stage 7).
+- An `aliases` or `avoid` word in any name, description, action or summary, except where it occurs inside a preferred term (longest match wins).
+- Entity with no relationships; context with one entity; flow over 15 steps.
+- `changed`/`new` step without `resolves`; `changed`/`kept` step without `as_is_refs`.
+- Item whose `refs` rest on a single original source (sources linked by `derived_from` or `version_of` count as one).
+- Property without `attribute`; aggregate with `review: required`.

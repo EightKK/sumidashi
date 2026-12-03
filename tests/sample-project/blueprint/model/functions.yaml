@@ -1,0 +1,72 @@
+- id: F-001
+  name: 所要量計算
+  category: 生産計画
+  context: BC-01
+  type: batch
+  summary: 受注と在庫から品目ごとの所要量を求める。
+  steps: [BF-01-S02]
+  entities: {E-002: R, E-005: R}
+  inputs: [確定受注, 在庫数量, 引当済数量]
+  outputs: [品目ごとの所要量と不足数]
+  rules: [不足数は受注数量から（在庫数量－引当済数量）を引いた値とし、0未満は0とする。]
+  frequency: 受注連携のつど
+  priority: must
+  change: new
+  basis: grounded
+  refs: [EV-001-0001, EV-001-0005]
+  status: draft
+- {id: F-002, name: 在庫引当, category: 生産計画, context: BC-01, type: screen, summary: 所要量と在庫を見比べ、充足する分を引き当てる。, actors: [AC-01], steps: [BF-01-S03, BF-01-S06], entities: {E-005: RU}, inputs: [所要量, 在庫数量], outputs: [引当済数量], priority: must, change: changed, basis: inferred, refs: [EV-001-0005], status: draft}
+- id: F-003
+  name: 製造指図発行
+  category: 生産計画
+  context: BC-01
+  type: screen
+  summary: 不足分の製造指図を発行する。
+  actors: [AC-01]
+  steps: [BF-01-S04]
+  entities: {E-003: C}
+  inputs: [品目, 指図数量, 納期]
+  outputs: [承認待ちの製造指図]
+  rules: [指図数量は1以上とする。, 納期は受注の納期より前にする。]
+  priority: must
+  change: changed
+  basis: grounded
+  refs: [EV-001-0005, EV-001-0008]
+  status: draft
+- id: F-004
+  name: 現品票発行
+  category: 製造実績
+  context: BC-02
+  type: report
+  summary: 製造指図ごとにロットを採番し、現品票を印刷する。
+  steps: [BF-01-S05]
+  entities: {E-003: R, E-004: C}
+  outputs: [現品票（品目、ロット番号、数量、バーコード）]
+  rules: [ロット番号は製造指図ごとに採番する。]
+  priority: must
+  change: new
+  goals: [G-02]
+  basis: proposed
+  rationale: ロット採番と現品票発行を一度に行い、追跡の起点を作るため。
+  status: draft
+- {id: F-005, name: ロット追跡照会, category: 製造実績, context: BC-02, type: screen, summary: ロット番号から製造指図と受注を照会する。, actors: [AC-02], steps: [BF-02-S01, BF-02-S02], entities: {E-004: R, E-003: R, E-002: R}, inputs: [ロット番号（バーコード）], outputs: [製造指図と受注の内容], priority: must, change: new, basis: grounded, refs: [EV-001-0004], status: draft}
+- {id: F-006, name: 品目マスタ保守, category: 基準情報, context: BC-03, type: screen, summary: 品目を登録、変更、削除する。, actors: [AC-01], supporting: true, supporting_reason: すべての業務フローが品目を参照するため, entities: {E-001: CRUD}, priority: must, change: changed, basis: grounded, refs: [EV-USER-0002], status: draft}
+- id: F-007
+  name: 製造指図承認
+  category: 生産計画
+  context: BC-01
+  type: screen
+  summary: 承認待ちの製造指図を承認するか差し戻す。
+  actors: [AC-03]
+  steps: [BF-01-S07]
+  entities: {E-003: RU}
+  inputs: [承認待ちの製造指図]
+  outputs: [承認済みの製造指図]
+  rules: [承認者と承認日時を記録する。, 差し戻した製造指図は発行者が修正して再申請する。]
+  priority: must
+  change: changed
+  basis: grounded
+  refs: [EV-001-0009, EV-001-0013]
+  status: draft
+- {id: F-008, name: 取消対象抽出, category: 生産計画, context: BC-01, type: batch, summary: 取り消された受注をもとにする製造指図を抽出する。, steps: [BF-03-S02], entities: {E-002: R, E-003: R}, outputs: [取消候補の製造指図一覧], frequency: 受注取消の連携のつど, priority: must, change: new, basis: grounded, refs: [EV-001-0010], status: draft}
+- {id: F-009, name: 製造指図取消, category: 生産計画, context: BC-01, type: screen, summary: 着手状況を確かめて、未着手の製造指図を取り消す。, actors: [AC-01], steps: [BF-03-S03, BF-03-S04], entities: {E-003: RU}, rules: [着手済みの製造指図は取り消せない。], priority: must, change: new, basis: grounded, refs: [EV-001-0010], status: draft}

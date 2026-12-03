@@ -1,0 +1,2 @@
+- {id: EV-USER-0001, source: S-USER, locator: "ゲート1 2026-11-20", kind: decision, statement: ロットは製造指図単位で採番する, tense: to-be, confidence: grounded}
+- {id: EV-USER-0002, source: S-USER, locator: "会話 2026-11-18", kind: decision, statement: 品目マスタは新システムで保守する, tense: to-be, confidence: grounded}

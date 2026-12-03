@@ -1,0 +1,84 @@
+entities:
+  - id: E-001
+    name: 品目
+    term: T-002
+    kind: resource
+    description: 製造や在庫の対象となる物。
+    attributes:
+      - {name: 品目コード, key: true, description: 品目を一意に識別するコード。, example: A-1024}
+      - {name: 品目名, description: 現場で呼ぶ名称。}
+    basis: grounded
+    refs: [EV-002-0001]
+    status: draft
+  - id: E-002
+    name: 受注
+    term: T-001
+    kind: event
+    description: 顧客から受けた注文。販売管理システムから受け取る。
+    attributes:
+      - {name: 受注番号, key: true, description: 販売管理システムが採番する番号。, example: SO-2026-00123}
+      - {name: 数量, description: 注文された数量。}
+      - {name: 納期, description: 顧客に約束した出荷日。}
+      - {name: 確定日時, description: 販売管理システムで受注が確定した日時。}
+      - {name: 受注状態, description: 受注が有効かどうか。, values: [確定, 取消]}
+    occurs_at: 確定日時
+    states: [確定, 取消]
+    transitions:
+      - {from: null, to: 確定, by: DE-001}
+      - {from: 確定, to: 取消, by: DE-003}
+    basis: grounded
+    refs: [EV-002-0002, EV-001-0007, EV-002-0008]
+    status: draft
+  - id: E-003
+    name: 製造指図
+    term: T-003
+    kind: event
+    description: 品目と指図数量、納期を指定して製造を指示する記録。
+    attributes:
+      - {name: 指図番号, key: true, description: 製造指図を一意に識別する番号。, example: WO-260412-007}
+      - {name: 指図数量, description: 製造する数量。1以上。}
+      - {name: 納期, description: 製造を終える期限。}
+      - {name: 発行日時, description: 生産管理担当が発行した日時。}
+      - {name: 承認者, description: 承認した生産管理課長。}
+      - {name: 承認日時, description: 承認した日時。}
+      - {name: 状態, description: 製造指図の進み具合。, values: [承認待ち, 発行済, 着手, 完了, 取消]}
+    occurs_at: 発行日時
+    states: [承認待ち, 発行済, 着手, 完了, 取消]
+    transitions:
+      - {from: null, to: 承認待ち, by: F-003}
+      - {from: 承認待ち, to: 発行済, by: F-007}
+      - {from: 発行済, to: 着手, by: 現場が着手を報告する}
+      - {from: 着手, to: 完了, by: 現場が完了を報告する}
+      - {from: 承認待ち, to: 取消, by: F-009}
+      - {from: 発行済, to: 取消, by: F-009}
+    basis: grounded
+    refs: [EV-002-0003, EV-002-0006, EV-002-0007]
+    status: draft
+  - id: E-004
+    name: ロット
+    term: T-005
+    kind: resource
+    description: 一つの製造指図で製造された現品のまとまり。
+    attributes:
+      - {name: ロット番号, key: true, description: 製造指図ごとに採番する番号。, example: L-260412-007-01}
+      - {name: 数量, description: ロットに含まれる現品の数量。}
+    basis: grounded
+    refs: [EV-002-0004, EV-USER-0001]
+    status: draft
+  - id: E-005
+    name: 在庫
+    term: T-007
+    kind: resource
+    description: 品目ごとに保有している数量。
+    attributes:
+      - {name: 在庫数量, description: 倉庫にある数量。}
+      - {name: 引当済数量, description: 受注のために確保済みの数量。}
+    basis: grounded
+    refs: [EV-002-0005]
+    status: draft
+relationships:
+  - {id: R-001, from: E-002, to: E-001, verb: 対象とする, cardinality: "N:1", optional: {from: false, to: true}, basis: grounded, refs: [EV-002-0002], status: draft}
+  - {id: R-002, from: E-003, to: E-001, verb: 対象とする, cardinality: "N:1", optional: {from: false, to: true}, basis: grounded, refs: [EV-002-0003], status: draft}
+  - {id: R-003, from: E-003, to: E-002, verb: もとにする, cardinality: "N:1", optional: {from: true, to: true}, basis: grounded, refs: [EV-002-0003, EV-003-0002], status: draft}
+  - {id: R-004, from: E-004, to: E-003, verb: 製造元とする, cardinality: "N:1", optional: {from: false, to: true}, basis: grounded, refs: [EV-002-0004, EV-USER-0001], status: draft}
+  - {id: R-005, from: E-005, to: E-001, verb: 数える, cardinality: "1:1", optional: {from: false, to: true}, basis: grounded, refs: [EV-002-0005], status: draft}

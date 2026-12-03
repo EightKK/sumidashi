@@ -1,0 +1,8 @@
+- {id: EV-002-0001, source: S-002, locator: "production.sql:12", kind: entity, statement: 品目テーブルは品目コードを主キーに持つ, tense: as-is, confidence: grounded}
+- {id: EV-002-0002, source: S-002, locator: "production.sql:30", kind: entity, statement: 受注テーブルは受注番号、品目コード、数量、納期を持つ, tense: as-is, confidence: grounded}
+- {id: EV-002-0003, source: S-002, locator: "production.sql:51", kind: entity, statement: 製造指図テーブルは指図番号、品目コード、指図数量、受注番号（NULL可）を持つ, tense: as-is, confidence: grounded}
+- {id: EV-002-0004, source: S-002, locator: "production.sql:77", kind: entity, statement: ロットテーブルは指図番号を外部キーに持つ, tense: as-is, confidence: grounded}
+- {id: EV-002-0005, source: S-002, locator: "production.sql:95", kind: entity, statement: 在庫テーブルは品目コードごとの在庫数量を持つ, tense: as-is, confidence: grounded}
+- {id: EV-002-0006, source: S-002, locator: "production.sql:58", kind: state, statement: 製造指図の状態区分は発行済、着手、完了、取消の4つ, tense: as-is, confidence: grounded}
+- {id: EV-002-0007, source: S-002, locator: "production.sql:60", kind: attribute, statement: 製造指図テーブルに承認者と承認日時の列がある, tense: as-is, confidence: grounded}
+- {id: EV-002-0008, source: S-002, locator: "production.sql:36", kind: state, statement: 受注テーブルの受注状態区分は確定と取消の2つ, tense: as-is, confidence: grounded}
