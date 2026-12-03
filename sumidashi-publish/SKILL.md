@@ -1,28 +1,28 @@
 ---
-name: blueprint-publish
-description: Publishes the blueprint model in `blueprint/model/` as a readable, searchable, cross-linked static HTML site in natural professional Japanese, after polishing every Japanese value so it does not read like translated or machine-written prose. Use after blueprint-modeling, or when the user asks to turn the blueprint into browsable HTML design documents (システム概要, 概念データモデル, ドメインモデル, 業務フロー, 機能一覧, 用語集, オントロジー). Also use, in text-only mode, when the user asks to make the Japanese of design documents more natural, even without a blueprint workspace.
+name: sumidashi-publish
+description: Publishes the design model in `sumidashi/model/` as a readable, searchable, cross-linked static HTML site in natural professional Japanese, after polishing every Japanese value so it does not read like translated or machine-written prose. Use after sumidashi-modeling, or when the user asks to turn the design model into browsable HTML design documents (システム概要, 概念データモデル, ドメインモデル, 業務フロー, 機能一覧, 用語集, オントロジー). Also use, in text-only mode, when the user asks to make the Japanese of design documents more natural, even without a sumidashi workspace.
 ---
 
-# Blueprint Publish
+# Sumidashi Publish
 
-Third of three skills: blueprint-intake (evidence) → blueprint-modeling (structured model) → **blueprint-publish** (Japanese HTML site).
+Third of three skills: sumidashi-intake (evidence) → sumidashi-modeling (structured model) → **sumidashi-publish** (Japanese HTML site).
 
-Two jobs: (A) make the Japanese good, (B) build the site with the bundled script. The YAML in `blueprint/model/` stays the source of truth. Never hand-edit generated HTML; change YAML and rebuild, otherwise site and model drift apart on the next run.
+Two jobs: (A) make the Japanese good, (B) build the site with the bundled script. The YAML in `sumidashi/model/` stays the source of truth. Never hand-edit generated HTML; change YAML and rebuild, otherwise site and model drift apart on the next run.
 
 ## Choose the mode
 
-- **Site mode**: `blueprint/model/` exists. Do A, then B.
-- **Text-only mode**: the user wants design-document Japanese improved and there is no blueprint workspace (a Markdown spec, a Word file, pasted text). Apply section A to their text, in their file and format, and skip everything about YAML, validation and the build.
+- **Site mode**: `sumidashi/model/` exists. Do A, then B.
+- **Text-only mode**: the user wants design-document Japanese improved and there is no sumidashi workspace (a Markdown spec, a Word file, pasted text). Apply section A to their text, in their file and format, and skip everything about YAML, validation and the build.
 
 ## Before starting (site mode)
 
-1. Read `blueprint/state.md` and `profile.yaml`.
-2. Run `python blueprint/tools/validate.py blueprint`. If it reports errors, go back to blueprint-modeling. Publishing a model that fails validation spreads broken links through the site.
-3. Copy `scripts/build.py`, `scripts/diagrams.py` and the whole `assets/` folder from this skill to `blueprint/tools/` (overwrite older copies). The build imports `diagrams.py` and looks for `assets/` next to itself.
+1. Read `sumidashi/state.md` and `profile.yaml`.
+2. Run `python sumidashi/tools/validate.py sumidashi`. If it reports errors, go back to sumidashi-modeling. Publishing a model that fails validation spreads broken links through the site.
+3. Copy `scripts/build.py`, `scripts/diagrams.py` and the whole `assets/` folder from this skill to `sumidashi/tools/` (overwrite older copies). The build imports `diagrams.py` and looks for `assets/` next to itself.
 
 ## A. Japanese quality pass
 
-Review every Japanese value in `model/*.yaml` and fix it in the YAML. Then write `blueprint/model/narrative.yaml`: one lead paragraph per page under `pages:` (keys: index, actors, changes, glossary, data-model, domain-model, ontology, flows, functions, traceability, issues, sources). A lead says what the page shows and what to look at first, for that page's reader. Background, purpose and principles already live in `overview.yaml`; do not repeat them in the narrative.
+Review every Japanese value in `model/*.yaml` and fix it in the YAML. Then write `sumidashi/model/narrative.yaml`: one lead paragraph per page under `pages:` (keys: index, actors, changes, glossary, data-model, domain-model, ontology, flows, functions, traceability, issues, sources). A lead says what the page shows and what to look at first, for that page's reader. Background, purpose and principles already live in `overview.yaml`; do not repeat them in the narrative.
 
 **Wording, not meaning.** This pass changes how things are said, never what is decided. Do not rename glossary terms, entity names or flow and function names, and do not change a definition's meaning, without asking the user: those were approved at modeling gates. List every edit to a `reviewed` item in `state.md` under 文言修正 so the reviewer can see them. An edit that would change meaning goes back to the user as a question.
 
@@ -78,7 +78,7 @@ After: 現行業務の課題
 
 ### Check loop
 
-1. Mechanical: the build writes regex lint hits to `blueprint/site/_lint.txt` (the patterns above, mixed register, sentence length, too many 、) and every Japanese value with its location to `site/_lint_text.md`. If textlint with `textlint-rule-preset-ja-technical-writing` and `@textlint-ja/textlint-rule-preset-ai-writing` is already installed, run it on `_lint_text.md`; do not install packages without asking. If a dedicated natural-Japanese writing skill is installed, apply it to `narrative.yaml`.
+1. Mechanical: the build writes regex lint hits to `sumidashi/site/_lint.txt` (the patterns above, mixed register, sentence length, too many 、) and every Japanese value with its location to `site/_lint_text.md`. If textlint with `textlint-rule-preset-ja-technical-writing` and `@textlint-ja/textlint-rule-preset-ai-writing` is already installed, run it on `_lint_text.md`; do not install packages without asking. If a dedicated natural-Japanese writing skill is installed, apply it to `narrative.yaml`.
 2. Judgment: triage each hit. Rewrite the sentence; do not swap words blindly, because a mechanical replacement often leaves a worse sentence. A rule that misfires on a domain term is ignored and noted in `state.md`.
 3. Read each page's prose once as its Japanese reader would: is the conclusion first, is anything said twice, would a 現場 person use these words? Linters catch surface patterns only; translation-like structure is caught only by reading.
 
@@ -87,10 +87,10 @@ Rerun `validate.py` after the pass; wording edits must not introduce errors.
 ## B. Site build
 
 ```
-python blueprint/tools/build.py blueprint [--date YYYY-MM-DD] [--redact-quotes] [--link-sources]
+python sumidashi/tools/build.py sumidashi [--date YYYY-MM-DD] [--redact-quotes] [--link-sources]
 ```
 
-The script reads `model/*.yaml`, `model/_report.yaml`, `questions.yaml`, `sources/index.yaml` and `evidence/`, and writes `blueprint/site/`. It exits 1 if its internal link check finds a broken link or a duplicate id.
+The script reads `model/*.yaml`, `model/_report.yaml`, `questions.yaml`, `sources/index.yaml` and `evidence/`, and writes `sumidashi/site/`. It exits 1 if its internal link check finds a broken link or a duplicate id.
 
 ### What the site gives its readers
 
@@ -146,7 +146,7 @@ The site is made to be passed around, so check what it carries before handing it
 ## Verify before delivery
 
 1. `validate.py` passes; `build.py` exits 0 (link check clean); every `_lint.txt` hit is triaged.
-2. Open the pages (browser tool or screenshot if available; when local files open only as snapshots, serve `blueprint/site/` with `python -m http.server`). Look at every process diagram: arrows do not cross boxes, branch labels are readable, lane names read top to bottom, nothing is cut off. Look at the overall ER diagram: lines do not run on top of each other. A search for a Japanese term and for an ID both return results; tables scroll rather than squeeze.
+2. Open the pages (browser tool or screenshot if available; when local files open only as snapshots, serve `sumidashi/site/` with `python -m http.server`). Look at every process diagram: arrows do not cross boxes, branch labels are readable, lane names read top to bottom, nothing is cut off. Look at the overall ER diagram: lines do not run on top of each other. A search for a Japanese term and for an ID both return results; tables scroll rather than squeeze.
 3. Read `index.html` and one flow as a first-time reader. Is it clear in two minutes what the system is for and what changes?
 
 Report to the user in Japanese: where the site is, pages built, what to review first (未決事項, 提案 items, aggregates awaiting review), lint hits left and why, and pages that look thin because the model lacks optional detail. Update `state.md`.

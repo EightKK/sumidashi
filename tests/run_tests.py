@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""End-to-end and regression tests for the blueprint skills.
+"""End-to-end and regression tests for the sumidashi skills.
 
 Usage: python tests/run_tests.py
-Runs against tests/sample-project/blueprint (never modified; mutations use a temp copy):
+Runs against tests/sample-project/sumidashi (never modified; mutations use a temp copy):
   1. check_intake.py --final passes
   2. validate.py passes at every stage 1-7
   3. each mutation below makes validate.py report the expected message
@@ -21,10 +21,10 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-SAMPLE = ROOT / "tests" / "sample-project" / "blueprint"
-CHECK = ROOT / "blueprint-intake" / "scripts" / "check_intake.py"
-VALIDATE = ROOT / "blueprint-modeling" / "scripts" / "validate.py"
-BUILD = ROOT / "blueprint-publish" / "scripts" / "build.py"
+SAMPLE = ROOT / "tests" / "sample-project" / "sumidashi"
+CHECK = ROOT / "sumidashi-intake" / "scripts" / "check_intake.py"
+VALIDATE = ROOT / "sumidashi-modeling" / "scripts" / "validate.py"
+BUILD = ROOT / "sumidashi-publish" / "scripts" / "build.py"
 results = []
 
 
@@ -152,7 +152,7 @@ def make_stress(base, dst):
 
 
 def find_browser():
-    cands = [os.environ.get("BLUEPRINT_BROWSER", ""),
+    cands = [os.environ.get("SUMIDASHI_BROWSER", ""),
              r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
              r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
              r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -282,7 +282,7 @@ def main():
         # ---- behaviour in a real browser from file:// (optional) ----
         browser = find_browser()
         if not browser:
-            print("SKIP browser checks: no Chrome/Edge/Chromium found (set BLUEPRINT_BROWSER)")
+            print("SKIP browser checks: no Chrome/Edge/Chromium found (set SUMIDASHI_BROWSER)")
         else:
             profile = tmp / "browser-profile"
             for ws, page in ((base, "index.html"), (base, "flows.html"), (base, "data-model.html"), (base, "traceability.html"),

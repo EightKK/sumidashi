@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Build the blueprint HTML site from blueprint/model/*.yaml.
+"""Build the sumidashi HTML site from sumidashi/model/*.yaml.
 
-Usage: python build.py [BLUEPRINT_DIR] [--date YYYY-MM-DD] [--redact-quotes] [--link-sources]
+Usage: python build.py [SUMIDASHI_DIR] [--date YYYY-MM-DD] [--redact-quotes] [--link-sources]
 
 - Every page is static HTML and every diagram is static SVG drawn by diagrams.py, so the site
   reads, prints and searches (Ctrl+F) without JavaScript. site.js adds search, hover cards,
   filters, sorting, diagram zoom/pan/fullscreen and highlighting.
 - Works from file:// and offline; no external libraries.
-- Output: BLUEPRINT_DIR/site/ (pages, assets/, exports/, _lint.txt, _lint_text.md)
+- Output: SUMIDASHI_DIR/site/ (pages, assets/, exports/, _lint.txt, _lint_text.md)
 - Exit code 1 when the internal link check fails (missing anchors or duplicate ids).
 - Deterministic: the same YAML and the same --date give byte-identical output.
 Requires PyYAML only. diagrams.py must sit next to this file.
@@ -492,7 +492,7 @@ class Site:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="generator" content="blueprint build.py {VERSION}">
+<meta name="generator" content="sumidashi build.py {VERSION}">
 <title>{esc(title)}｜{esc(self.system)}</title>
 <script>try{{var t=localStorage.getItem("bp-theme");if(t)document.documentElement.setAttribute("data-theme",t)}}catch(e){{}}</script>
 <link rel="stylesheet" href="assets/site.css">
@@ -525,7 +525,7 @@ class Site:
 </main>
 {toc}
 </div>
-<footer class="foot">{esc(self.system)}　設計ドキュメント／ビルド {esc(self.date)}／blueprint {VERSION}</footer>
+<footer class="foot">{esc(self.system)}　設計ドキュメント／ビルド {esc(self.date)}／sumidashi {VERSION}</footer>
 </div>
 </div>
 <div class="palette" id="palette" role="dialog" aria-modal="true" aria-label="検索" hidden>
@@ -1379,7 +1379,7 @@ class Site:
                          + (f'<div class="muted small">{esc(s.get("skip_reason"))}</div>' if s.get("skip_reason") else ""),
                          f'<a href="#ev-{esc(s.get("id"))}">{n}</a>' if n else "0"])
         B.append(self.section("inventory", "資料一覧", self.table(["ID", "パス", "種類", "時制", "権威", "日付", "概要", "状態", "記録"], rows)
-                              + '<p class="muted small">資料と記録の YAML は blueprint/sources/ と blueprint/evidence/ にある。</p>'))
+                              + '<p class="muted small">資料と記録の YAML は sumidashi/sources/ と sumidashi/evidence/ にある。</p>'))
         parts = ['<div class="toolbar"><input type="search" class="filter" data-filter-target="#evidence-all" placeholder="根拠の記録を絞り込む" aria-label="根拠の記録を絞り込む"></div><div id="evidence-all">']
         for s in self.sources:
             sid = s.get("id")
@@ -1421,7 +1421,7 @@ class Site:
             docs.append({"id": iid, "g": KIND_LABEL.get(kind, kind), "t": self.name_of(iid) or iid, "s": str(summary)[:160],
                          "b": it.get("basis", ""), "x": " ".join(str(x) for x in extra if x), "u": self.href(iid)})
         data = {"docs": docs, "dgcss": D.DIAGRAM_CSS}
-        js = "window.BLUEPRINT = " + json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + ";\n"
+        js = "window.SUMIDASHI = " + json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + ";\n"
         js = js.replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
         (self.out / "assets" / "data.js").write_text(js, encoding="utf-8", newline="\n")
 
@@ -1483,7 +1483,7 @@ class Site:
                 hits.append(f"{where}: [文体の混在（である調の指定）] {text[:40]}…")
             if self.style == "desumasu" and re.search(r"(である|だ)。", text):
                 hits.append(f"{where}: [文体の混在（です・ます調の指定）] {text[:40]}…")
-        (self.out / "_lint.txt").write_text(f"# blueprint lint ({len(hits)} hits). Triage each hit: rewrite the sentence, or note why the rule misfires.\n"
+        (self.out / "_lint.txt").write_text(f"# sumidashi lint ({len(hits)} hits). Triage each hit: rewrite the sentence, or note why the rule misfires.\n"
                                             + "\n".join(hits) + "\n", encoding="utf-8", newline="\n")
         (self.out / "_lint_text.md").write_text("\n\n".join(f"<!-- {w} -->\n{t}" for w, t in texts) + "\n", encoding="utf-8", newline="\n")
         return len(hits)
@@ -1551,7 +1551,7 @@ class Site:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("root", nargs="?", default="blueprint")
+    ap.add_argument("root", nargs="?", default="sumidashi")
     ap.add_argument("--date", help="date shown in the header (YYYY-MM-DD)")
     ap.add_argument("--redact-quotes", action="store_true", help="do not publish evidence quotes")
     ap.add_argument("--link-sources", action="store_true", help="link source paths to the raw files")

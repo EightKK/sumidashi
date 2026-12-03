@@ -1,15 +1,15 @@
 ---
-name: blueprint-intake
-description: Turns a pile of project materials (documents, spreadsheets, slides, data samples, source code, DB schemas, requirement memos, meeting notes) into a cited evidence base for upstream system design. Use when the user hands over existing materials for a new-system or system-renewal study and wants them read, organized, analyzed or reverse-engineered — 資料整理, 現行調査, 現行システム分析, リバースエンジニアリング, 要件の洗い出し — or asks for 概念データモデル, 業務フロー, 機能一覧 and similar while a pile of materials exists but no `blueprint/evidence/` yet. Run before blueprint-modeling.
+name: sumidashi-intake
+description: Turns a pile of project materials (documents, spreadsheets, slides, data samples, source code, DB schemas, requirement memos, meeting notes) into a cited evidence base for upstream system design. Use when the user hands over existing materials for a new-system or system-renewal study and wants them read, organized, analyzed or reverse-engineered — 資料整理, 現行調査, 現行システム分析, リバースエンジニアリング, 要件の洗い出し — or asks for 概念データモデル, 業務フロー, 機能一覧 and similar while a pile of materials exists but no `sumidashi/evidence/` yet. Run before sumidashi-modeling.
 ---
 
-# Blueprint Intake
+# Sumidashi Intake
 
-First of three skills: **blueprint-intake** (evidence) → blueprint-modeling (structured model) → blueprint-publish (Japanese HTML site).
+First of three skills: **sumidashi-intake** (evidence) → sumidashi-modeling (structured model) → sumidashi-publish (Japanese HTML site).
 
 Purpose: read everything once, carefully, and leave a cited evidence base so modeling never re-reads raw sources and never invents facts. Models built straight from raw materials drift and cannot be audited; models built from evidence records can.
 
-The authoritative file formats are in `../blueprint-modeling/references/schema.md` (section 2). This file summarizes them; when the two differ, schema.md wins.
+The authoritative file formats are in `../sumidashi-modeling/references/schema.md` (section 2). This file summarizes them; when the two differ, schema.md wins.
 
 ## Language policy
 
@@ -23,21 +23,21 @@ Assume the user is present. Treat them as absent only when the session is non-in
 
 ## Workspace
 
-Create `blueprint/` in the project root (reuse it if present). All three skills share it.
+Create `sumidashi/` in the project root (reuse it if present). All three skills share it.
 
 | Path | Content |
 |---|---|
-| `blueprint/state.md` | Progress checklist, decisions, gate approvals, next step |
-| `blueprint/profile.yaml` | System name, scope, stakeholders, depth, writing style |
-| `blueprint/sources/index.yaml` | Source inventory (`S-###`, plus `S-USER` for the conversation) |
-| `blueprint/sources/derived/` | Mechanical extracts (schema dumps, data profiles) |
-| `blueprint/evidence/S-###.yaml` | Evidence records of one source (`EV-###-####`) |
-| `blueprint/evidence/_index.yaml` | Consolidation: term clusters, candidates, pains, goals |
-| `blueprint/questions.yaml` | Questions `Q-###`, assumptions `A-###`, conflicts `C-###` |
-| `blueprint/intake-summary.md` | Japanese digest for the user |
-| `blueprint/tools/` | Scripts copied from the skills |
+| `sumidashi/state.md` | Progress checklist, decisions, gate approvals, next step |
+| `sumidashi/profile.yaml` | System name, scope, stakeholders, depth, writing style |
+| `sumidashi/sources/index.yaml` | Source inventory (`S-###`, plus `S-USER` for the conversation) |
+| `sumidashi/sources/derived/` | Mechanical extracts (schema dumps, data profiles) |
+| `sumidashi/evidence/S-###.yaml` | Evidence records of one source (`EV-###-####`) |
+| `sumidashi/evidence/_index.yaml` | Consolidation: term clusters, candidates, pains, goals |
+| `sumidashi/questions.yaml` | Questions `Q-###`, assumptions `A-###`, conflicts `C-###` |
+| `sumidashi/intake-summary.md` | Japanese digest for the user |
+| `sumidashi/tools/` | Scripts copied from the skills |
 
-On every start, read `state.md` first and resume from it. Update it at each step so a fresh context can continue. Copy `scripts/check_intake.py` from this skill to `blueprint/tools/` (overwrite an older copy).
+On every start, read `state.md` first and resume from it. Update it at each step so a fresh context can continue. Copy `scripts/check_intake.py` from this skill to `sumidashi/tools/` (overwrite an older copy).
 
 ## Workflow
 
@@ -94,11 +94,11 @@ Reading formats: use the installed document skills (xlsx, docx, pptx, pdf) or Py
 
 Never copy personal data, passwords, API keys or connection strings into derived files or evidence. Describe them (「接続先DBの資格情報が設定ファイルにある」).
 
-Save results under `blueprint/sources/derived/` and register them as sources of kind `data` or `schema` with `derived_from` pointing to the origin.
+Save results under `sumidashi/sources/derived/` and register them as sources of kind `data` or `schema` with `derived_from` pointing to the origin.
 
 ### 4. Extraction (map)
 
-One evidence file per source. Extract only what the source says. Interpretation belongs to blueprint-modeling.
+One evidence file per source. Extract only what the source says. Interpretation belongs to sumidashi-modeling.
 
 ```yaml
 - id: EV-007-0041        # EV-<source number>-<serial>; S-USER uses EV-USER-####
@@ -127,7 +127,7 @@ With subagents available and depth `standard` or `full`, fan out by source or ba
 
 ### 5. Consolidation (reduce)
 
-Write `blueprint/evidence/_index.yaml`:
+Write `sumidashi/evidence/_index.yaml`:
 
 - `term_clusters`: words that seem to mean the same thing, and one word used with two meanings. List them; do not pick a winner yet.
 - `entity_candidates`, `actor_candidates`, `flow_candidates`, `function_candidates`, `screen_candidates`, `report_candidates`: `{name, evidence: [EV], single_source: bool}`.
@@ -162,11 +162,11 @@ When the user answers: add an `S-USER` evidence record, then set `status: answer
 
 ### 7. Check, summary and gate
 
-Run `python blueprint/tools/check_intake.py blueprint --final` and fix every error. It checks IDs, required fields, enums, that each `extracted` source has evidence, that answered questions cite `S-USER`, and flags likely secrets and personal data.
+Run `python sumidashi/tools/check_intake.py sumidashi --final` and fix every error. It checks IDs, required fields, enums, that each `extracted` source has evidence, that answered questions cite `S-USER`, and flags likely secrets and personal data.
 
 Write `intake-summary.md` in Japanese, short enough to read in five minutes: what was read (counts by kind), what the system appears to be for, main pains and goals, candidate lists (names only), the blocking questions, and what was skipped and why. Use tables and lists; no ASCII-art diagrams.
 
-Present the summary and the blocking questions, then stop for the user's answer. Approval must be an actual user message; record it in `state.md` and turn answers into `S-USER` evidence. If the user is absent (see above), mark every open blocking item `assumed` with its recommendation, say so at the top of the summary, and hand over to blueprint-modeling.
+Present the summary and the blocking questions, then stop for the user's answer. Approval must be an actual user message; record it in `state.md` and turn answers into `S-USER` evidence. If the user is absent (see above), mark every open blocking item `assumed` with its recommendation, say so at the top of the summary, and hand over to sumidashi-modeling.
 
 ## Adding sources later
 

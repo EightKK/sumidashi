@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SVG diagrams for the blueprint site.
+"""SVG diagrams for the sumidashi site.
 
 Every diagram is drawn here, at build time, as static SVG with a deterministic layout:
 no JavaScript is needed to see it, text stays searchable and printable, and the same

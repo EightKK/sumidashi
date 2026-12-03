@@ -1,6 +1,6 @@
-# Blueprint schema
+# Sumidashi schema
 
-The single definition of every file under `blueprint/`. `validate.py` (this skill) and `check_intake.py` (blueprint-intake) implement exactly these rules; `build.py` (blueprint-publish) reads them. When this file and a script disagree, the script is the bug.
+The single definition of every file under `sumidashi/`. `validate.py` (this skill) and `check_intake.py` (sumidashi-intake) implement exactly these rules; `build.py` (sumidashi-publish) reads them. When this file and a script disagree, the script is the bug.
 
 Conventions:
 

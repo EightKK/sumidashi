@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Validate the blueprint model against references/schema.md.
+"""Validate the sumidashi model against references/schema.md.
 
-Usage: python validate.py [BLUEPRINT_DIR] [--stage N] [--quiet]
+Usage: python validate.py [SUMIDASHI_DIR] [--stage N] [--quiet]
 
 Prints one line per problem: LEVEL file: ID: message
-Writes BLUEPRINT_DIR/model/_report.yaml. Exit code 1 when there are errors.
+Writes SUMIDASHI_DIR/model/_report.yaml. Exit code 1 when there are errors.
 Requires PyYAML only.
 """
 import argparse
@@ -118,7 +118,7 @@ class Validator:
                     self.sources[s["id"]] = s
                     self.register(s["id"], "source", "sources/index.yaml", s)
         else:
-            self.warn("sources/index.yaml", None, "ファイルがない（blueprint-intake 未実施）")
+            self.warn("sources/index.yaml", None, "ファイルがない（sumidashi-intake 未実施）")
         evdir = self.root / "evidence"
         if evdir.exists():
             for p in sorted(evdir.glob("*.yaml")):
@@ -1044,7 +1044,7 @@ class Validator:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("root", nargs="?", default="blueprint")
+    ap.add_argument("root", nargs="?", default="sumidashi")
     ap.add_argument("--stage", type=int, default=7, choices=range(1, 8))
     ap.add_argument("--quiet", action="store_true", help="print errors only")
     args = ap.parse_args()

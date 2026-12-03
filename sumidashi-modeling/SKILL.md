@@ -1,27 +1,27 @@
 ---
-name: blueprint-modeling
-description: Designs the upstream blueprint of a new or renewed business system as a structured, cross-referenced model - system overview, glossary (ubiquitous language), conceptual data model, domain model, to-be business flows, function list, and ontology with competency questions. Use whenever the user asks for 概念データモデル, ドメインモデル, ToBe業務フロー, 機能一覧, 用語集, オントロジー or システム概要, or wants requirements and analysis turned into a system design, even if only one of these artifacts is named. Needs the evidence base from blueprint-intake (runs it first when materials exist but `blueprint/evidence/` does not); hand results to blueprint-publish for HTML.
+name: sumidashi-modeling
+description: Builds the upstream design of a new or renewed business system as a structured, cross-referenced model - system overview, glossary (ubiquitous language), conceptual data model, domain model, to-be business flows, function list, and ontology with competency questions. Use whenever the user asks for 概念データモデル, ドメインモデル, ToBe業務フロー, 機能一覧, 用語集, オントロジー or システム概要, or wants requirements and analysis turned into a system design, even if only one of these artifacts is named. Needs the evidence base from sumidashi-intake (runs it first when materials exist but `sumidashi/evidence/` does not); hand results to sumidashi-publish for HTML.
 ---
 
-# Blueprint Modeling
+# Sumidashi Modeling
 
-Second of three skills: blueprint-intake (evidence) → **blueprint-modeling** (structured model) → blueprint-publish (Japanese HTML site).
+Second of three skills: sumidashi-intake (evidence) → **sumidashi-modeling** (structured model) → sumidashi-publish (Japanese HTML site).
 
-You write YAML; code checks it and renders it later. The YAML under `blueprint/model/` is the single source of truth. This keeps seven artifacts consistent with each other, which is where model-written design documents usually fail: each looks fine alone and they disagree in detail.
+You write YAML; code checks it and renders it later. The YAML under `sumidashi/model/` is the single source of truth. This keeps seven artifacts consistent with each other, which is where model-written design documents usually fail: each looks fine alone and they disagree in detail.
 
 ## Before starting
 
-1. Read `blueprint/state.md`, `profile.yaml`, `evidence/_index.yaml`, `questions.yaml`. Load individual evidence files only when you need the detail.
-2. If there is no evidence base, run blueprint-intake first. If the user gave only a short brief and no materials, register the brief as the next free source ID (or as `S-USER` evidence when it came in the conversation), then continue here.
+1. Read `sumidashi/state.md`, `profile.yaml`, `evidence/_index.yaml`, `questions.yaml`. Load individual evidence files only when you need the detail.
+2. If there is no evidence base, run sumidashi-intake first. If the user gave only a short brief and no materials, register the brief as the next free source ID (or as `S-USER` evidence when it came in the conversation), then continue here.
 3. Read `references/schema.md`. It defines every field, enum and ID used below; this file explains how to think, schema.md says what to write.
-4. Copy `scripts/validate.py` from this skill to `blueprint/tools/validate.py` (overwrite when the copy's `VERSION` is older). Do not write your own validator.
+4. Copy `scripts/validate.py` from this skill to `sumidashi/tools/validate.py` (overwrite when the copy's `VERSION` is older). Do not write your own validator.
 
 ## Language policy
 
 - YAML keys, IDs and enum values are English. Every human-readable value is Japanese, written directly in Japanese, not translated.
 - Use the glossary's preferred term everywhere once it exists. One concept, one word.
 - Names are noun phrases (製造指図). Flow steps and functions are object + verb (製造指図を発行する). Domain events are past or passive (製造指図が発行された). Definitions are one or two plain sentences ending in 。 that say what the thing is, not what it is used for.
-- Avoid translation-style phrasing: 〜できる, not 〜することができる; 〜で, not 〜において; drop obvious subjects such as 本システムは; no more than two の in a row. blueprint-publish holds the full style rules.
+- Avoid translation-style phrasing: 〜できる, not 〜することができる; 〜で, not 〜において; drop obvious subjects such as 本システムは; no more than two の in a row. sumidashi-publish holds the full style rules.
 - `en` and `api_name` are the only English text. They exist for later implementation naming.
 
 ## Common fields
@@ -50,7 +50,7 @@ Work in this order; each stage feeds the next.
 | 6. Function list | `model/functions.yaml` | 3 | 2 |
 | 7. Ontology and competency questions | `model/ontology.yaml`, `model/cq.yaml` | 4 | 2 |
 
-After writing a stage, run `python blueprint/tools/validate.py blueprint --stage N` with N = that stage, and fix every error. References to IDs of later stages (a flow step naming `F-014` before functions exist) are reported as forward-reference warnings, not errors; they must resolve by stage 7.
+After writing a stage, run `python sumidashi/tools/validate.py sumidashi --stage N` with N = that stage, and fix every error. References to IDs of later stages (a flow step naming `F-014` before functions exist) are reported as forward-reference warnings, not errors; they must resolve by stage 7.
 
 At each gate: run the validator, then show the user a short Japanese digest of what was decided, what is `proposed`, the warnings worth their attention, and the open questions. Wait for an actual user reply. Record approval in `state.md`, set the gate's items to `reviewed`, and turn any answers into `S-USER` evidence and `questions.yaml` updates. If the user is absent, continue and list unreviewed stages in `state.md`.
 
@@ -134,7 +134,7 @@ Then read the cross-checks the validator prints, because each points at a differ
 
 ## Validator
 
-`blueprint/tools/validate.py` (from this skill; Python with PyYAML). It prints one line per problem (`ERROR` or `WARN`, file, ID, message), exits 1 on errors, and writes `model/_report.yaml` for blueprint-publish. schema.md section 6 lists every rule.
+`sumidashi/tools/validate.py` (from this skill; Python with PyYAML). It prints one line per problem (`ERROR` or `WARN`, file, ID, message), exits 1 on errors, and writes `model/_report.yaml` for sumidashi-publish. schema.md section 6 lists every rule.
 
 - Errors are fixed, never suppressed.
 - Warnings are triaged: fix them, or tell the user why they stand (a single-source item the user confirmed, an entity read only by a supporting function).
@@ -142,4 +142,4 @@ Then read the cross-checks the validator prints, because each points at a differ
 
 ## Finishing
 
-Run the validator at `--stage 7` with zero errors. Update `state.md` with stage status, gate approvals and remaining open questions. Tell the user in Japanese, briefly: item counts per artifact, share of `grounded` / `inferred` / `proposed`, unanswerable competency questions, aggregates awaiting review, and open questions. Then offer blueprint-publish for the HTML site.
+Run the validator at `--stage 7` with zero errors. Update `state.md` with stage status, gate approvals and remaining open questions. Tell the user in Japanese, briefly: item counts per artifact, share of `grounded` / `inferred` / `proposed`, unanswerable competency questions, aggregates awaiting review, and open questions. Then offer sumidashi-publish for the HTML site.

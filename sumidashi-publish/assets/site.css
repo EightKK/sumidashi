@@ -1,4 +1,4 @@
-/* blueprint site — design system. Light and dark (prefers-color-scheme or the theme button), print. */
+/* sumidashi site — design system. Light and dark (prefers-color-scheme or the theme button), print. */
 :root {
   --bg: #f4f6f9; --surface: #ffffff; --surface-2: #f3f5f8; --surface-3: #e9edf2;
   --fg: #1b2129; --muted: #5d6874; --faint: #8a949f; --line: #e2e6eb; --line-2: #cdd4dc;

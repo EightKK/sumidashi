@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the intake evidence base (sources, evidence, questions).
 
-Usage: python check_intake.py [BLUEPRINT_DIR] [--final]
+Usage: python check_intake.py [SUMIDASHI_DIR] [--final]
 
 --final: also fail on sources still `pending` (use before the intake gate).
 Prints one line per problem; exit code 1 on errors. Requires PyYAML only.
@@ -38,7 +38,7 @@ def as_list(v):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("root", nargs="?", default="blueprint")
+    ap.add_argument("root", nargs="?", default="sumidashi")
     ap.add_argument("--final", action="store_true")
     args = ap.parse_args()
     try:

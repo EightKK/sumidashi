@@ -14,7 +14,7 @@
   summary: 現行生産管理DBのテーブル定義
   status: extracted
 - id: S-003
-  path: blueprint/sources/derived/S-002_profile.md
+  path: sumidashi/sources/derived/S-002_profile.md
   kind: data
   tense: as-is
   authority: high

@@ -1,9 +1,9 @@
-/* blueprint site behaviour. The pages are complete without this file; it adds
+/* sumidashi site behaviour. The pages are complete without this file; it adds
    search, hover cards, filters, sorting, diagram zoom/pan/fullscreen/save, highlighting,
    theme switching and the table-of-contents highlight. Works from file:// without network. */
 (function () {
   "use strict";
-  var DATA = window.BLUEPRINT || { docs: [], dgcss: "" };
+  var DATA = window.SUMIDASHI || { docs: [], dgcss: "" };
   var DOCS = {};
   DATA.docs.forEach(function (d) { DOCS[d.id] = d; });
   window.addEventListener("error", function () { document.documentElement.setAttribute("data-error", "1"); });
