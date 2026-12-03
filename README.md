@@ -25,7 +25,7 @@ Every item says where it comes from: `grounded` (a source states it), `inferred`
 |---|---|---|
 | `sumidashi-intake` | Inventories the materials, extracts evidence records with IDs (code and schemas included, so it also works for reverse engineering), consolidates terms, and lists conflicts, gaps and questions | `sumidashi/sources/`, `evidence/`, `questions.yaml`, `intake-summary.md` |
 | `sumidashi-modeling` | Builds the model in seven stages, each checked by a validator that cross-checks the layers: flows against functions, functions' CRUD against entities and action types, competency questions against the ontology | `sumidashi/model/*.yaml` |
-| `sumidashi-publish` | Polishes every Japanese value so it does not read like a translation, then renders the HTML documents and lints their Japanese | `sumidashi/site/` |
+| `sumidashi-docs` | Polishes every Japanese value so it does not read like a translation, then renders the HTML documents and lints their Japanese | `sumidashi/site/` |
 
 They share one workspace, `sumidashi/`, in the project they are used in. `sumidashi/state.md` records progress and decisions, so work can stop and resume in a new conversation.
 
@@ -57,9 +57,9 @@ Copy, or link, the three skill folders into a skills directory, side by side (th
 
 ```sh
 # for every project
-cp -r sumidashi-intake sumidashi-modeling sumidashi-publish ~/.claude/skills/
+cp -r sumidashi-intake sumidashi-modeling sumidashi-docs ~/.claude/skills/
 # or for one project only
-cp -r sumidashi-intake sumidashi-modeling sumidashi-publish <project>/.claude/skills/
+cp -r sumidashi-intake sumidashi-modeling sumidashi-docs <project>/.claude/skills/
 ```
 
 ## Use
@@ -85,7 +85,7 @@ The generated documents are in Japanese. The skills themselves are written in En
 
 ```sh
 python sumidashi-modeling/scripts/validate.py tests/sample-project/sumidashi --stage 7
-python sumidashi-publish/scripts/build.py tests/sample-project/sumidashi
+python sumidashi-docs/scripts/build.py tests/sample-project/sumidashi
 python -m http.server 8765 --directory tests/sample-project/sumidashi/site
 ```
 

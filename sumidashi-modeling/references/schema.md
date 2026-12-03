@@ -1,6 +1,6 @@
 # Sumidashi schema
 
-The single definition of every file under `sumidashi/`. `validate.py` (this skill) and `check_intake.py` (sumidashi-intake) implement exactly these rules; `build.py` (sumidashi-publish) reads them. When this file and a script disagree, the script is the bug.
+The single definition of every file under `sumidashi/`. `validate.py` (this skill) and `check_intake.py` (sumidashi-intake) implement exactly these rules; `build.py` (sumidashi-docs) reads them. When this file and a script disagree, the script is the bug.
 
 Conventions:
 
@@ -65,7 +65,7 @@ Evidence IDs carry their source number (`EV-007-0041` belongs to `S-007`), so pa
 | `version_of` | O | `ID(S)`: another version of the same document |
 | `superseded_by` | O | `ID(S)`: a newer version exists; evidence from this source loses conflicts against it |
 | `members` | O | `[path]` when one source groups many files (a code module, a folder of forms) |
-| `sensitivity` | O | `normal` (default) `restricted`: restricted sources are listed but their quotes are not published |
+| `sensitivity` | O | `normal` (default) `restricted`: restricted sources are listed but their quotes are left out of the HTML |
 
 ### `evidence/S-###.yaml` — list of evidence records, one file per source
 
@@ -342,7 +342,7 @@ action_types:
 
 A path is connected when each link type joins the object types on either side of it (either direction).
 
-### `model/narrative.yaml` (publish) — prose only
+### `model/narrative.yaml` (docs) — prose only
 
 `pages: {index: .., actors: .., changes: .., glossary: .., data-model: .., domain-model: .., ontology: .., flows: .., functions: .., traceability: .., issues: .., sources: ..}`: one lead paragraph per page, shown under the page title. Background, purpose and principles live in `overview.yaml` only; do not repeat them here.
 

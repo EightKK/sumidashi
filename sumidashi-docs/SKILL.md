@@ -1,11 +1,11 @@
 ---
-name: sumidashi-publish
+name: sumidashi-docs
 description: Renders the design model in `sumidashi/model/` into a readable, searchable, cross-linked static HTML site in natural professional Japanese, written to `sumidashi/site/` (it builds files; it does not deploy or host them), after polishing every Japanese value so it does not read like translated or machine-written prose. Use after sumidashi-modeling, or when the user asks to turn the design model into browsable HTML design documents (システム概要, 概念データモデル, ドメインモデル, 業務フロー, 機能一覧, 用語集, オントロジー). Also use, in text-only mode, when the user asks to make the Japanese of design documents more natural, even without a sumidashi workspace.
 ---
 
-# Sumidashi Publish
+# Sumidashi Docs
 
-Third of three skills: sumidashi-intake (evidence) → sumidashi-modeling (structured model) → **sumidashi-publish** (Japanese HTML site).
+Third of three skills: sumidashi-intake (evidence) → sumidashi-modeling (structured model) → **sumidashi-docs** (Japanese HTML site).
 
 Two jobs: (A) make the Japanese good, (B) build the site with the bundled script. The YAML in `sumidashi/model/` stays the source of truth. Never hand-edit generated HTML; change YAML and rebuild, otherwise site and model drift apart on the next run.
 
@@ -17,7 +17,7 @@ Two jobs: (A) make the Japanese good, (B) build the site with the bundled script
 ## Before starting (site mode)
 
 1. Read `sumidashi/state.md` and `profile.yaml`.
-2. Run `python sumidashi/tools/validate.py sumidashi`. If it reports errors, go back to sumidashi-modeling. Publishing a model that fails validation spreads broken links through the site.
+2. Run `python sumidashi/tools/validate.py sumidashi`. If it reports errors, go back to sumidashi-modeling. Building documents from a model that fails validation spreads broken links through the site.
 3. Copy `scripts/build.py`, `scripts/diagrams.py` and the whole `assets/` folder from this skill to `sumidashi/tools/` (overwrite older copies). The build imports `diagrams.py` and looks for `assets/` next to itself.
 
 ## A. Japanese quality pass
@@ -140,7 +140,7 @@ All diagrams keep text as real text (searchable, printable, crisp at any zoom), 
 
 The site is made to be passed around, so check what it carries before handing it over:
 
-- Evidence `quote`s are published unless `--redact-quotes` is given; quotes from `sensitivity: restricted` sources are always withheld and their records are left out of search.
+- Evidence `quote`s are included in the HTML unless `--redact-quotes` is given; quotes from `sensitivity: restricted` sources are always withheld and their records are left out of search.
 - Source paths are shown as text. `--link-sources` turns them into links to the raw files; use it only for a site that stays on the same machine or share.
 
 ## Verify before delivery

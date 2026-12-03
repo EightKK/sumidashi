@@ -1,11 +1,11 @@
 ---
 name: sumidashi-modeling
-description: Builds the upstream design of a new or renewed business system as a structured, cross-referenced model - system overview, glossary (ubiquitous language), conceptual data model, domain model, to-be business flows, function list, and ontology with competency questions. Use whenever the user asks for 概念データモデル, ドメインモデル, ToBe業務フロー, 機能一覧, 用語集, オントロジー or システム概要, or wants requirements and analysis turned into a system design, even if only one of these artifacts is named. Needs the evidence base from sumidashi-intake (runs it first when materials exist but `sumidashi/evidence/` does not); hand results to sumidashi-publish for HTML.
+description: Builds the upstream design of a new or renewed business system as a structured, cross-referenced model - system overview, glossary (ubiquitous language), conceptual data model, domain model, to-be business flows, function list, and ontology with competency questions. Use whenever the user asks for 概念データモデル, ドメインモデル, ToBe業務フロー, 機能一覧, 用語集, オントロジー or システム概要, or wants requirements and analysis turned into a system design, even if only one of these artifacts is named. Needs the evidence base from sumidashi-intake (runs it first when materials exist but `sumidashi/evidence/` does not); hand results to sumidashi-docs for HTML.
 ---
 
 # Sumidashi Modeling
 
-Second of three skills: sumidashi-intake (evidence) → **sumidashi-modeling** (structured model) → sumidashi-publish (Japanese HTML site).
+Second of three skills: sumidashi-intake (evidence) → **sumidashi-modeling** (structured model) → sumidashi-docs (Japanese HTML site).
 
 You write YAML; code checks it and renders it later. The YAML under `sumidashi/model/` is the single source of truth. This keeps seven artifacts consistent with each other, which is where model-written design documents usually fail: each looks fine alone and they disagree in detail.
 
@@ -21,7 +21,7 @@ You write YAML; code checks it and renders it later. The YAML under `sumidashi/m
 - YAML keys, IDs and enum values are English. Every human-readable value is Japanese, written directly in Japanese, not translated.
 - Use the glossary's preferred term everywhere once it exists. One concept, one word.
 - Names are noun phrases (製造指図). Flow steps and functions are object + verb (製造指図を発行する). Domain events are past or passive (製造指図が発行された). Definitions are one or two plain sentences ending in 。 that say what the thing is, not what it is used for.
-- Avoid translation-style phrasing: 〜できる, not 〜することができる; 〜で, not 〜において; drop obvious subjects such as 本システムは; no more than two の in a row. sumidashi-publish holds the full style rules.
+- Avoid translation-style phrasing: 〜できる, not 〜することができる; 〜で, not 〜において; drop obvious subjects such as 本システムは; no more than two の in a row. sumidashi-docs holds the full style rules.
 - `en` and `api_name` are the only English text. They exist for later implementation naming.
 
 ## Common fields
@@ -102,7 +102,7 @@ One flow per business outcome, written as swimlane data. See schema.md for every
 - Link flows through events: when a flow starts because another flow raised an event, set `trigger_event`.
 - `new` and `changed` steps point to the pain evidence they resolve (`resolves`). `changed` and `kept` steps cite the as-is evidence they are compared with (`as_is_refs`). For a renewal, this is the as-is baseline: without it, `kept` and `changed` are unverifiable claims.
 - Keep a flow to roughly 7-15 steps; split by outcome when longer. Cover exception paths that evidence mentions (取消, 差戻し, 不良): a send-back is a `next` to an earlier step, and the site draws it as a loop.
-- Give each step a short `description` when the action alone does not say what happens (what is checked, what is decided, what is handed over), and the flow a `frequency`. These are what make the published flow readable to the people who do the work.
+- Give each step a short `description` when the action alone does not say what happens (what is checked, what is decided, what is handed over), and the flow a `frequency`. These are what make the flow in the documents readable to the people who do the work.
 - Put removed steps in `removed_steps` with the reason and their as-is evidence, so readers see what disappears.
 
 ### 6. Function list
@@ -134,7 +134,7 @@ Then read the cross-checks the validator prints, because each points at a differ
 
 ## Validator
 
-`sumidashi/tools/validate.py` (from this skill; Python with PyYAML). It prints one line per problem (`ERROR` or `WARN`, file, ID, message), exits 1 on errors, and writes `model/_report.yaml` for sumidashi-publish. schema.md section 6 lists every rule.
+`sumidashi/tools/validate.py` (from this skill; Python with PyYAML). It prints one line per problem (`ERROR` or `WARN`, file, ID, message), exits 1 on errors, and writes `model/_report.yaml` for sumidashi-docs. schema.md section 6 lists every rule.
 
 - Errors are fixed, never suppressed.
 - Warnings are triaged: fix them, or tell the user why they stand (a single-source item the user confirmed, an entity read only by a supporting function).
@@ -142,4 +142,4 @@ Then read the cross-checks the validator prints, because each points at a differ
 
 ## Finishing
 
-Run the validator at `--stage 7` with zero errors. Update `state.md` with stage status, gate approvals and remaining open questions. Tell the user in Japanese, briefly: item counts per artifact, share of `grounded` / `inferred` / `proposed`, unanswerable competency questions, aggregates awaiting review, and open questions. Then offer sumidashi-publish for the HTML site.
+Run the validator at `--stage 7` with zero errors. Update `state.md` with stage status, gate approvals and remaining open questions. Tell the user in Japanese, briefly: item counts per artifact, share of `grounded` / `inferred` / `proposed`, unanswerable competency questions, aggregates awaiting review, and open questions. Then offer sumidashi-docs for the HTML site.

@@ -1553,7 +1553,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("root", nargs="?", default="sumidashi")
     ap.add_argument("--date", help="date shown in the header (YYYY-MM-DD)")
-    ap.add_argument("--redact-quotes", action="store_true", help="do not publish evidence quotes")
+    ap.add_argument("--redact-quotes", action="store_true", help="leave evidence quotes out of the HTML")
     ap.add_argument("--link-sources", action="store_true", help="link source paths to the raw files")
     args = ap.parse_args()
     try:

@@ -20,6 +20,6 @@ Requires Python 3 and PyYAML (tested with Python 3.11, PyYAML 6.0). The browser 
 To look at the generated site:
 
 ```
-python sumidashi-publish/scripts/build.py tests/sample-project/sumidashi --date 2026-01-01
+python sumidashi-docs/scripts/build.py tests/sample-project/sumidashi --date 2026-01-01
 python -m http.server 8765 --directory tests/sample-project/sumidashi/site
 ```

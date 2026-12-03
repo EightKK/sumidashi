@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = ROOT / "tests" / "sample-project" / "sumidashi"
 CHECK = ROOT / "sumidashi-intake" / "scripts" / "check_intake.py"
 VALIDATE = ROOT / "sumidashi-modeling" / "scripts" / "validate.py"
-BUILD = ROOT / "sumidashi-publish" / "scripts" / "build.py"
+BUILD = ROOT / "sumidashi-docs" / "scripts" / "build.py"
 results = []
 
 

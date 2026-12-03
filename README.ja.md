@@ -25,7 +25,7 @@
 |---|---|---|
 | `sumidashi-intake` | 資料を棚卸しし、ID 付きの根拠の記録を抜き出す（コードやスキーマも読むので、現行システムのリバースエンジニアリングにも使える）。用語をまとめ、食い違い・不足・質問を挙げる | `sumidashi/sources/`、`evidence/`、`questions.yaml`、`intake-summary.md` |
 | `sumidashi-modeling` | モデルを7段階で作る。各段階で検証スクリプトが層の間を突き合わせる（業務フローと機能、機能の CRUD とエンティティ・アクション型、コンピテンシー質問とオントロジー） | `sumidashi/model/*.yaml` |
-| `sumidashi-publish` | すべての日本語を、翻訳調や機械的な文に読めないよう推敲し、HTML 文書を書き出して日本語を lint にかける | `sumidashi/site/` |
+| `sumidashi-docs` | すべての日本語を、翻訳調や機械的な文に読めないよう推敲し、HTML 文書を書き出して日本語を lint にかける | `sumidashi/site/` |
 
 3つのスキルは、使うプロジェクトの中の作業フォルダ `sumidashi/` を共有します。進み具合と判断は `sumidashi/state.md` に残るので、途中で止めても新しい会話から続けられます。
 
@@ -57,9 +57,9 @@
 
 ```sh
 # すべてのプロジェクトで使う
-cp -r sumidashi-intake sumidashi-modeling sumidashi-publish ~/.claude/skills/
+cp -r sumidashi-intake sumidashi-modeling sumidashi-docs ~/.claude/skills/
 # 1つのプロジェクトだけで使う
-cp -r sumidashi-intake sumidashi-modeling sumidashi-publish <project>/.claude/skills/
+cp -r sumidashi-intake sumidashi-modeling sumidashi-docs <project>/.claude/skills/
 ```
 
 ## 使い方
@@ -85,7 +85,7 @@ python sumidashi/tools/build.py sumidashi
 
 ```sh
 python sumidashi-modeling/scripts/validate.py tests/sample-project/sumidashi --stage 7
-python sumidashi-publish/scripts/build.py tests/sample-project/sumidashi
+python sumidashi-docs/scripts/build.py tests/sample-project/sumidashi
 python -m http.server 8765 --directory tests/sample-project/sumidashi/site
 ```
 
