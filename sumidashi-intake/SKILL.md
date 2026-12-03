@@ -54,7 +54,7 @@ Copy this checklist into `state.md` and tick items as you go.
 
 ### 1. Profile
 
-Write `profile.yaml`: `system_name`, `purpose_hint`, `scope_hint`, `stakeholders`, `depth` (`light` | `standard` | `full`), `style` (`dearu` default | `desumasu`). Take values from the conversation and sources. Ask the user only for what cannot be found, in one short batch. If the user is absent, choose, record the choice as an assumption (`A-###`), and continue.
+Write `profile.yaml`: `system_name`, `purpose_hint`, `scope_hint`, `stakeholders`, `depth` (`light` | `standard` | `full`), `style` (`dearu` default | `desumasu`), and `source_root` only when the workspace cannot sit in the project that holds the materials (the folder source paths start from, relative to `sumidashi/`). Take values from the conversation and sources. Ask the user only for what cannot be found, in one short batch. If the user is absent, choose, record the choice as an assumption (`A-###`), and continue.
 
 Depth scales effort to input size, because heavyweight process on a small study buries the reviewer: `light` = under about 10 sources, one pass, no subagents, merged gates; `standard` = default; `full` = large or code-heavy input, subagent fan-out.
 

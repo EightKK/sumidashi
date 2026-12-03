@@ -328,6 +328,23 @@ def intake_checks(tmp, base):
     report("intake: changed and missing source files are reported",
            "S-001: 記録した後に資料ファイルが変わった" in out and "S-002: 資料ファイル legacy/ddl/production.sql が見つからない" in out, out)
 
+    # a workspace kept outside the project names the project in profile.yaml's source_root
+    proj = tmp / "proj-root"
+    make_project(base, proj)
+    ws = tmp / "elsewhere" / "sumidashi"
+    shutil.copytree(base, ws, ignore=shutil.ignore_patterns("site", "_report.yaml"))
+    prof = ld(ws / "profile.yaml")
+    prof["source_root"] = "../../proj-root"
+    dump(ws / "profile.yaml", prof)
+    src = ld(ws / "sources" / "index.yaml")
+    src[1].update(path="legacy/ddl/", members=["production.sql"])   # a member relative to the source's folder
+    dump(ws / "sources" / "index.yaml", src)
+    code, out = run(CHECK, ws, "--final", "--record")
+    fp = ld(ws / "sources" / "_fingerprints.yaml") if (ws / "sources" / "_fingerprints.yaml").exists() else {}
+    report("intake: source paths start from profile.yaml's source_root", code == 0 and sorted(fp) == ["S-001", "S-002", "S-003"], out)
+    code, out = run(BUILD, ws, "--date", "2026-01-01", "--link-sources")
+    report("--link-sources follows source_root too", code == 0, out)
+
 
 def baseline_checks(tmp, base):
     w = tmp / "baseline"

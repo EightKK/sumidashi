@@ -9,7 +9,7 @@ Requires Python 3 and PyYAML (tested with Python 3.11, PyYAML 6.0). The browser 
 | Check | What it proves |
 |---|---|
 | intake check `--final` | The sample evidence base meets the intake schema; an extracted source without records is an error; wrong types give one diagnostic each (no traceback); a source derived from a restricted one is flagged |
-| intake `--record` | Fingerprints of the extracted sources are stored; a later run names the files that changed or disappeared |
+| intake `--record` | Fingerprints of the extracted sources are stored; a later run names the files that changed or disappeared; source paths follow `source_root` in `profile.yaml` when the workspace sits outside the project (so does `--link-sources`) |
 | validate stages 1-7 | Staged validation passes, with later-stage references as warnings only |
 | 56 mutations | Each validator rule fires on a deliberately broken copy (and the alias rule stays quiet inside a longer preferred term), and no mutation ends in a traceback. They include empty elements in `refs`, `as_is_refs` citing to-be evidence, a send-back loop with no way out, link-type multiplicity, values of the wrong type, competency-question answers and the items that depend on questions |
 | validate `--baseline` | Corrected and added evidence is traced to the items that cite it and the reviewed ones among them, shown on the site; no baseline is recorded while there are errors |

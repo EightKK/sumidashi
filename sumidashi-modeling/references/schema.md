@@ -54,7 +54,7 @@ Evidence IDs carry their source number (`EV-007-0041` belongs to `S-007`), so pa
 | Field | | Values / meaning |
 |---|---|---|
 | `id` | R | `S-###` or `S-USER` |
-| `path` | R | path relative to project root; `conversation` for `S-USER` |
+| `path` | R | path relative to the project root: the folder that holds `sumidashi/`, or `source_root` in `profile.yaml` (relative to `sumidashi/`) when the workspace sits outside the project; `conversation` for `S-USER` |
 | `kind` | R | `document` `spreadsheet` `slide` `code` `schema` `data` `requirement` `notes` `image` `diagram` `other` |
 | `tense` | R | `as-is` `to-be` `mixed` `unknown` |
 | `authority` | R | `high` `medium` `low` |
@@ -65,7 +65,7 @@ Evidence IDs carry their source number (`EV-007-0041` belongs to `S-007`), so pa
 | `derived_from` | O | `ID(S)`: this source is mechanical output of another source |
 | `version_of` | O | `ID(S)`: another version of the same document |
 | `superseded_by` | O | `ID(S)`: a newer version exists; evidence from this source loses conflicts against it |
-| `members` | O | `[path]` when one source groups many files (a code module, a folder of forms) |
+| `members` | O | `[path]` when one source groups many files (a code module, a folder of forms); each relative to the project root or to the source's `path` folder |
 | `sensitivity` | O | `normal` (default) `restricted`: restricted sources are listed but their quotes are left out of the HTML; a `--share` build shows only their IDs. A source `derived_from` or `version_of` a restricted source is treated as restricted too (warning when it is not marked) |
 
 An `extracted` source has at least one evidence record; a source with nothing worth recording is `skipped` with its reason.

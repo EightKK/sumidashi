@@ -146,7 +146,7 @@ The site is made to be passed around, so check what it carries before handing it
 - Default build (for the team that owns the materials): evidence `quote`s are included, except those of restricted sources. Statements, locators, paths and summaries of restricted sources are shown; their evidence records are found in search by ID only.
 - `--redact-quotes`: no quotes at all.
 - `--share` (for anyone outside that team): no quotes at all, and for restricted sources nothing but the IDs: path, summary, statements and locators are replaced by 「（非公開）」 on every page and in search. The IDs stay, so a reviewer with access to the workspace can still trace every item. The side bar says the site was built for sharing. Use it whenever the site leaves the team, and ask the user when unsure who will read it.
-- Source paths are shown as text. `--link-sources` turns them into links to the raw files, resolved from the project root (the folder that holds `sumidashi/`) wherever the build runs, and fails the build when a linked file is missing. Use it only for a site that stays on the same machine or share; it cannot be combined with `--share`, and restricted sources are never linked.
+- Source paths are shown as text. `--link-sources` turns them into links to the raw files, resolved from the project root (the folder that holds `sumidashi/`, or `source_root` in `profile.yaml`) wherever the build runs, and fails the build when a linked file is missing. Use it only for a site that stays on the same machine or share; it cannot be combined with `--share`, and restricted sources are never linked.
 
 ## Verify before delivery
 

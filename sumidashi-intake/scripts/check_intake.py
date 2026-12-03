@@ -54,6 +54,17 @@ def short(v, n=40):
     return s if len(s) <= n else s[:n] + "…"
 
 
+def project_root(root: Path):
+    """Where source paths start: profile.yaml's source_root (relative to the workspace) when the
+    workspace sits outside the project that holds the materials, else the folder that holds sumidashi/."""
+    try:
+        prof = yaml.safe_load((root / "profile.yaml").read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        prof = {}
+    sr = prof.get("source_root") if isinstance(prof, dict) else None
+    return (root / sr).resolve() if isinstance(sr, str) and sr.strip() else root.resolve().parent
+
+
 def file_hash(p: Path):
     h = hashlib.sha256()
     with p.open("rb") as fh:
@@ -69,8 +80,12 @@ def source_fingerprint(project: Path, s):
     if not paths or any(not isinstance(p, str) or p == "conversation" or re.match(r"^[a-z]+://", p) for p in paths):
         return None
     files = []
+    folder = s.get("path") if isinstance(s.get("path"), str) else ""
     for rel in paths:
         p = project / rel
+        if not p.exists() and s.get("members") and folder and (project / folder / rel).exists():
+            rel = f"{folder.rstrip('/')}/{rel}"   # a member written relative to the source's folder
+            p = project / rel
         if p.is_file():
             files.append((rel, p))
         elif p.is_dir():
@@ -286,7 +301,7 @@ def main():
             warn(lab, qid, "未回答のブロッキング事項")
 
     # source files changed since they were read (fingerprints from an earlier --record)
-    project = root.resolve().parent
+    project = project_root(root)
     fp_path = root / "sources" / "_fingerprints.yaml"
     extracted = {sid: s for sid, s in sources.items() if s.get("status") == "extracted"}
     if fp_path.exists() and not args.record:

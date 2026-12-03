@@ -1462,13 +1462,15 @@ class Site:
 
     def source_href(self, s):
         """--link-sources: a link from the site to the source file. Paths are relative to the project root
-        (the folder that holds sumidashi/), whatever folder the build runs from."""
+        (profile.yaml's source_root, else the folder that holds sumidashi/), whatever folder the build runs from."""
         p = s.get("path")
         if not self.args.link_sources or not isinstance(p, str) or not p or p == "conversation" or s.get("id") in self.restricted:
             return None
         if re.match(r"^https?://", p):
             return p
-        target = self.root.resolve().parent / p
+        sr = self.profile.get("source_root") if isinstance(self.profile, dict) else None
+        base = (self.root / sr).resolve() if isinstance(sr, str) and sr.strip() else self.root.resolve().parent
+        target = base / p
         return Path(os.path.relpath(target, self.final.resolve())).as_posix()
 
     def p_sources(self):
@@ -1637,8 +1639,8 @@ class Site:
                 page = page or f
                 if page not in anchors:
                     if self.args.link_sources and not page.endswith(".html"):
-                        # a link to a source file, written for the final site/ folder
-                        if not os.path.isfile(os.path.normpath(os.path.join(self.final.resolve(), page))):
+                        # a link to a source file or folder, written for the final site/ folder
+                        if not os.path.exists(os.path.normpath(os.path.join(self.final.resolve(), page))):
                             problems.append(f"{f}: 資料ファイルがない: {href}")
                         continue
                     problems.append(f"{f}: リンク先のページがない: {href}")
