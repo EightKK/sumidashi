@@ -73,9 +73,10 @@ def file_hash(p: Path):
     return h.hexdigest()
 
 
-def source_fingerprint(project: Path, s):
-    """SHA-256 over a source's files (its path, or its members; a folder counts every file in it).
-    None when the source has no local file (the conversation, a URL) or a file is missing."""
+def source_files(project: Path, s):
+    """(files, missing) for a source: files = [(path relative to the project, Path)] over its path or members
+    (a folder counts every file in it); missing = the first path that does not exist, else None.
+    None when the source has no local file (the conversation, a URL)."""
     paths = as_list(s.get("members")) or as_list(s.get("path"))
     if not paths or any(not isinstance(p, str) or p == "conversation" or re.match(r"^[a-z]+://", p) for p in paths):
         return None
@@ -92,7 +93,19 @@ def source_fingerprint(project: Path, s):
             files += [(f.relative_to(project).as_posix(), f) for f in sorted(p.rglob("*"))
                       if f.is_file() and not any(part.startswith(".") for part in f.relative_to(p).parts)]
         else:
-            return {"missing": rel}
+            return files, rel
+    return files, None
+
+
+def source_fingerprint(project: Path, s):
+    """SHA-256 over a source's files (its path, or its members; a folder counts every file in it).
+    None when the source has no local file (the conversation, a URL) or a file is missing."""
+    found = source_files(project, s)
+    if found is None:
+        return None
+    files, missing = found
+    if missing:
+        return {"missing": missing}
     h = hashlib.sha256()
     for rel, p in sorted(files):
         h.update(f"{rel}\0{file_hash(p)}\n".encode("utf-8"))
@@ -319,7 +332,9 @@ def main():
                 unrecorded.append(sid)
             elif old.get("sha256") != now["sha256"]:
                 warn("sources/index.yaml", sid, "記録した後に資料ファイルが変わった。読み直して根拠を訂正・追加し、"
-                                                "--record で記録し直す（モデル側の影響は validate.py が示す）")
+                                                "--record で記録し直す（モデル側の影響は validate.py が示す）"
+                                                + (f"。extract.py {sid} を再実行すると読み直す箇所と根拠が分かる"
+                                                   if (root / "sources" / "derived" / sid / "extract.yaml").exists() else ""))
         if unrecorded:
             warn("sources/_fingerprints.yaml", None, f"指紋を記録していない抽出済み資料 {len(unrecorded)} 件: {', '.join(unrecorded)}"
                                                     "（読み終えたら --record で記録する）")

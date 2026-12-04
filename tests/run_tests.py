@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import xml.etree.ElementTree as ET
+import zipfile
 import subprocess
 import sys
 import tempfile
@@ -273,6 +274,187 @@ def make_project(base, dst):
     return ws
 
 
+FIXTURES = ROOT / "tests" / "fixtures"
+EXTRACT = ROOT / "sumidashi-intake" / "scripts" / "extract.py"
+
+
+def make_xlsx(path, variant=0):
+    """A small .xlsm written with zipfile: sheets 製造 / 品目 / 内部 (hidden), shared strings, a header row, a merged
+    range, a formula with a cached value, a defined name, a drawing part and a macro part. variant 1 changes 製造!B5."""
+    strings = ["製造指図一覧", "指図番号", "品目コード", "数量", "倍数", "A-1", "A-2", "A-3", "品目名", "ボルト", "ナット", "メモ", "秘密の計算"]
+    idx = {s: i for i, s in enumerate(strings)}
+
+    def s(ref, text):
+        return f'<c r="{ref}" t="s"><v>{idx[text]}</v></c>'
+
+    def n(ref, v, f=None):
+        return f'<c r="{ref}"><f>{f}</f><v>{v}</v></c>' if f else f'<c r="{ref}"><v>{v}</v></c>'
+
+    def sheet(rows, extra=""):
+        body = "".join(f'<row r="{r}">{"".join(cs)}</row>' for r, cs in rows)
+        return ('<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                f'<sheetData>{body}</sheetData>{extra}</worksheet>')
+
+    b5 = "A-3" if variant else "A-2"
+    seizo = sheet([
+        (1, [s("A1", "製造指図一覧")]),
+        (3, [s("A3", "指図番号"), s("B3", "品目コード"), s("C3", "数量"), s("D3", "倍数")]),
+        (4, [n("A4", 1001), s("B4", "A-1"), n("C4", 10), n("D4", 20, "C4*2")]),
+        (5, [n("A5", 1002), s("B5", b5), n("C5", 5), n("D5", 10, "C5*2")]),
+        (6, [n("A6", 1003), s("B6", "A-1"), n("C6", 7), n("D6", 14, "C6*2")]),
+    ], '<mergeCells count="1"><mergeCell ref="A1:D1"/></mergeCells><drawing r:id="rId1"/>')
+    hinmoku = sheet([
+        (1, [s("A1", "品目コード"), s("B1", "品目名")]),
+        (2, [s("A2", "A-1"), s("B2", "ボルト")]),
+        (3, [s("A3", "A-2"), s("B3", "ナット")]),
+    ])
+    naibu = sheet([(1, [s("A1", "メモ"), s("B1", "秘密の計算")]), (2, [n("A2", 1), n("B2", 2)])])
+    sst = ('<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+           + "".join(f"<si><t>{x}</t></si>" for x in strings) + "</sst>")
+    wb = ('<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+          'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
+          '<sheet name="製造" sheetId="1" r:id="rId1"/><sheet name="品目" sheetId="2" r:id="rId2"/>'
+          '<sheet name="内部" sheetId="3" state="hidden" r:id="rId3"/></sheets>'
+          '<definedNames><definedName name="製造範囲">製造!$A$3:$D$6</definedName></definedNames></workbook>')
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+    def rels(items):
+        return ('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                + "".join(f'<Relationship Id="{i}" Type="{rel}/{t}" Target="{tg}"/>' for i, t, tg in items) + "</Relationships>")
+
+    drawing = ('<?xml version="1.0" encoding="UTF-8"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing">'
+               '<xdr:twoCellAnchor><xdr:pic/></xdr:twoCellAnchor></xdr:wsDr>')
+    parts = {
+        "[Content_Types].xml": '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+        "xl/workbook.xml": wb,
+        "xl/_rels/workbook.xml.rels": rels([("rId1", "worksheet", "worksheets/sheet1.xml"), ("rId2", "worksheet", "worksheets/sheet2.xml"),
+                                            ("rId3", "worksheet", "worksheets/sheet3.xml")]),
+        "xl/sharedStrings.xml": sst,
+        "xl/worksheets/sheet1.xml": seizo, "xl/worksheets/sheet2.xml": hinmoku, "xl/worksheets/sheet3.xml": naibu,
+        "xl/worksheets/_rels/sheet1.xml.rels": rels([("rId1", "drawing", "../drawings/drawing1.xml")]),
+        "xl/drawings/drawing1.xml": drawing,
+        "xl/vbaProject.bin": "binary",
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(str(path), "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in parts.items():
+            z.writestr(name, data)
+
+
+def extract_checks(tmp, base):
+    proj = tmp / "extract-proj"
+    ws = proj / "sumidashi"
+    for sub in ("legacy", "sumidashi/sources", "sumidashi/evidence"):
+        (proj / sub).mkdir(parents=True)
+    shutil.copy(FIXTURES / "production.sql", proj / "legacy" / "production.sql")
+    make_xlsx(proj / "legacy" / "生産管理.xlsm")
+    (proj / "legacy" / "old.xls").write_bytes(b"\xd0\xcf\x11\xe0")
+    src = [dict(id="S-010", path="legacy/production.sql", kind="schema", tense="as-is", authority="high", dated="2026-01",
+                summary="DDL", status="extracted"),
+           dict(id="S-011", path="legacy/生産管理.xlsm", kind="spreadsheet", tense="as-is", authority="medium",
+                summary="Excel", status="extracted"),
+           dict(id="S-012", path="legacy/old.xls", kind="spreadsheet", tense="as-is", authority="low",
+                summary="旧Excel", status="extracted")]
+    dump(ws / "sources" / "index.yaml", src)
+
+    def ev(sid, n, loc):
+        return dict(id=f"EV-{sid[2:]}-{n:04d}", source=sid, locator=loc, kind="entity", statement="x", tense="as-is", confidence="grounded")
+    dump(ws / "evidence" / "S-010.yaml", [ev("S-010", 1, "production.sql:13"), ev("S-010", 2, "production.sql:5"),
+                                          ev("S-010", 3, "production.sql:23"), ev("S-010", 4, "production.sql:47")])
+    dump(ws / "evidence" / "S-011.yaml", [ev("S-011", 1, "シート『製造』!B5"), ev("S-011", 2, "シート『品目』!A2")])
+    dump(ws / "evidence" / "S-012.yaml", [ev("S-012", 1, "シート1!A1")])
+
+    code, out = run(EXTRACT, ws)
+    report("extract: runs; a .xls source is reported as not supported", code == 0 and "S-012: 未対応の形式（.xls）" in out, out)
+    d = ws / "sources" / "derived"
+    x = ld(d / "S-010" / "extract.yaml")
+    it = {i["key"]: i for i in x["items"]}
+    ok = (x["source"] == "S-010" and x["file"] == "legacy/production.sql" and x["dated"] == "2026-01" and x["format"] == "ddl"
+          and len(x["sha256"]) == 64 and x["extractor"].startswith("extract.py ")
+          and it["table/production_order"]["locator"] == "production.sql:10-19" and it["table/production_order"]["comment"] == "製造指図"
+          and it["table/item"]["schema"] == "public")
+    report("extract ddl: tables with locator and comment", ok, str(it.get("table/production_order")))
+    c = it["column/production_order.status"]
+    report("extract ddl: column type, nullable, default, inline comment, line",
+           (c["type"], c["nullable"], c["default"], c["comment"], c["locator"]) == ("varchar(10)", False, "'発行済'", "状態区分", "production.sql:13")
+           and it["column/item.unit_price"]["type"] == "numeric(10,2)" and it["column/production_order.qty"]["nullable"] is True
+           and it["column/production_order.created_at"]["type"] == "timestamp with time zone", str(c))
+    pk, fk = it["primary_key/production_order"], it["foreign_key/production_order.fk_item"]
+    report("extract ddl: table-level primary key and foreign key", pk["columns"] == ["order_no"] and pk["locator"] == "production.sql:16"
+           and fk["columns"] == ["item_code"] and fk["references"] == {"table": "item", "columns": ["item_code"]}
+           and fk["on_delete"] == "CASCADE" and it["column/item.item_code"]["nullable"] is False and it["primary_key/item"]["columns"] == ["item_code"], str(fk))
+    afk = it["foreign_key/lot.fk_lot_order"]
+    report("extract ddl: ALTER TABLE keys, COMMENT ON, CREATE INDEX, inline REFERENCES",
+           it["primary_key/lot"]["columns"] == ["lot_no"] and afk["references"]["table"] == "production_order" and afk["locator"] == "production.sql:26"
+           and it["table/lot"]["comment"] == "ロット" and it["column/lot.order_no"]["comment"] == "製造指図番号"
+           and it["index/item.ux_item_name"]["unique"] is True and it["foreign_key/stock.item_code"]["references"]["table"] == "item", str(afk))
+    unp = {u["locator"]: u["reason"] for u in x["unprocessed"]}
+    report("extract ddl: procedure and view go to unprocessed with their line range; parsing goes on after it",
+           "CREATE PROCEDURE sp_close_order" in unp.get("production.sql:34-40", "") and "CREATE VIEW" in unp.get("production.sql:31", "")
+           and "INSERT" in unp.get("production.sql:43-44", "") and "table/stock" in it, str(unp))
+    report("extract ddl: a semicolon inside a string or a comment does not split a statement",
+           it["column/item.note"]["default"] == "'a;b'" and it["table/item"]["locator"] == "production.sql:3-8")
+
+    y = ld(d / "S-011" / "extract.yaml")
+    it = {i["key"]: i for i in y["items"]}
+    sheets = [i["name"] for i in y["items"] if i["key"].startswith("sheet/")]
+    report("extract xlsx: sheets in order, hidden flagged, used range and formula count",
+           y["format"] == "spreadsheet" and sheets == ["製造", "品目", "内部"] and it["sheet/内部"]["hidden"] is True and it["sheet/製造"]["hidden"] is False
+           and it["sheet/製造"]["used_range"] == "A1:D6" and it["sheet/製造"]["formula_cells"] == 3, str(it.get("sheet/製造")))
+    h = it["header/製造/3"]
+    report("extract xlsx: header cells with address and text, data block, merged range, defined name",
+           h["locator"] == "シート『製造』!A3:D3" and h["cells"][1] == {"address": "B3", "text": "品目コード"}
+           and it["data/製造/3"]["locator"] == "シート『製造』!A4:D6" and it["data/製造/3"]["rows"] == 3
+           and it["merged/製造/A1:D1"]["locator"] == "シート『製造』!A1:D1" and "header/品目/1" in it
+           and it["defined_name/製造範囲"]["locator"] == "シート『製造』!A3:D6" and "header/製造/1" not in it, str(h))
+    tsv = (d / "S-011" / "製造.tsv").read_text(encoding="utf-8").split("\n")
+    report("extract xlsx: TSV has column letters, row numbers and cached values",
+           tsv[0] == "\tA\tB\tC\tD" and tsv[1] == "1\t製造指図一覧\t\t\t" and tsv[3] == "4\t1001\tA-1\t10\t20" and (d / "S-011" / "内部.tsv").exists(), str(tsv[:5]))
+    unp = " / ".join(f"{u['locator']} {u['reason']}" for u in y["unprocessed"])
+    report("extract xlsx: drawings and macros are unprocessed", "シート『製造』 図形" in unp and "画像1" in unp and "vbaProject.bin マクロ" in unp, unp)
+    report("extract: an unsupported source writes nothing", not (d / "S-012").exists())
+
+    before = tree_hash(d)
+    code, out = run(EXTRACT, ws)
+    report("extract: a second run changes nothing and says so", code == 0 and before == tree_hash(d) and out.count("変更なし") == 2, out)
+    fresh = tmp / "extract-proj2"
+    shutil.copytree(proj, fresh)
+    run(EXTRACT, fresh / "sumidashi")
+    report("extract: output is identical for the same input in another folder",
+           (fresh / "sumidashi" / "sources" / "derived" / "S-010" / "extract.yaml").read_bytes() == (d / "S-010" / "extract.yaml").read_bytes()
+           and (fresh / "sumidashi" / "sources" / "derived" / "S-011" / "製造.tsv").read_bytes() == (d / "S-011" / "製造.tsv").read_bytes())
+
+    # a source that changed: check_intake hints at extract.py, extract.py says what to read again
+    run(CHECK, ws, "--record")
+    sql = (proj / "legacy" / "production.sql").read_text(encoding="utf-8")
+    sql = sql.replace("status      varchar(10)", "status      varchar(20)")
+    sql = sql[:sql.index("CREATE TABLE stock")]    # drop the table at the end
+    with open(proj / "legacy" / "production.sql", "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(sql)
+    make_xlsx(proj / "legacy" / "生産管理.xlsm", variant=1)
+    code, out = run(CHECK, ws)
+    report("intake: a changed source with an extract points to extract.py",
+           "S-010: 記録した後に資料ファイルが変わった" in out and "extract.py S-010 を再実行" in out, out)
+    code, out = run(EXTRACT, ws, "S-010", "S-011")
+    ch = ld(d / "S-010" / "changes.yaml")
+    keys = lambda k: [e["key"] for e in ch[k]]
+    report("extract: changes.yaml lists added/removed/changed keys with locators",
+           ch["old_sha256"] == x["sha256"] and ch["new_sha256"] == ld(d / "S-010" / "extract.yaml")["sha256"]
+           and keys("changed") == ["column/production_order.status"] and ch["changed"][0]["old_locator"] == "production.sql:13"
+           and ch["changed"][0]["fields"] == ["type"] and "table/stock" in keys("removed") and "column/stock.qty" in keys("removed")
+           and ch["added"] == [] and ch["moved"] == [], str(ch))
+    ids = [r["id"] for r in ch["reread_evidence"]]
+    report("extract: evidence inside a changed or removed item is listed to read again, the others are not",
+           ids == ["EV-010-0001", "EV-010-0004"] and "読み直す根拠 2 件" in out and "EV-010-0001（production.sql:13）" in out
+           and "EV-010-0002" not in out and "EV-010-0003" not in out, out)
+    cx = ld(d / "S-011" / "changes.yaml")
+    report("extract xlsx: a changed cell shows up with its address and the evidence on it is listed",
+           cx["cell_changes"] == ["シート『製造』!B5"] and [r["id"] for r in cx["reread_evidence"]] == ["EV-011-0001"]
+           and "EV-011-0002" not in out and "シート『製造』!B5" in out, str(cx))
+    report("extract ddl: the extract is rewritten after a change", "stock" not in (d / "S-010" / "extract.yaml").read_text(encoding="utf-8"))
+
+
 def intake_checks(tmp, base):
     code, out = run(CHECK, base, "--final")
     report("intake check passes", code == 0, out)
@@ -488,6 +670,7 @@ def main():
         shutil.copytree(SAMPLE, base, ignore=shutil.ignore_patterns("site", "_report.yaml", "_baseline.yaml", "_fingerprints.yaml"))
 
         intake_checks(tmp, base)
+        extract_checks(tmp, base)
         for st in range(1, 8):
             code, out = run(VALIDATE, base, "--stage", st, "--quiet")
             report(f"validate stage {st} passes", code == 0, out)
