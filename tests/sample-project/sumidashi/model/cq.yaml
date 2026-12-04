@@ -54,10 +54,11 @@
   path: [OT-001, LT-005, OT-005]
   answerable: true
   answer:
-    properties: [OT-005.在庫数量]
+    properties: [OT-005.数量]
+    aggregate: sum
     filters:
       - {property: OT-001.品目コード, condition: 調べたい品目のコード}
-    expected: 数量が1つ（品目と在庫は1対1）
+    expected: 数量の合計が1つ
   basis: inferred
   refs: [EV-001-0005]
   status: draft
@@ -104,9 +105,12 @@
   path: [OT-002, LT-001, OT-001, LT-005, OT-005]
   answerable: true
   answer:
-    properties: [OT-005.在庫数量, OT-005.引当済数量]
+    properties: [OT-005.数量]
+    aggregate: sum
+    group_by: [OT-005.品質区分, OT-005.引当状態]
     filters:
       - {property: OT-002.受注番号, condition: 調べたい受注の番号}
+    expected: 品質区分と引当状態ごとに数量の合計が1つ
   basis: inferred
   refs: [EV-001-0005]
   status: draft
@@ -120,8 +124,43 @@
     properties: [OT-003.指図番号]
     filters:
       - {property: OT-002.受注番号, condition: 取り消された受注の番号}
-      - {property: OT-003.状態, condition: 承認待ちまたは発行済（着手済みの扱いはQ-004で確認中）}
+      - {property: OT-003.状態, condition: 承認待ちまたは発行済（着手済みの扱いはQ-004で確認中）, values: [承認待ち, 発行済]}
     expected: 着手前の製造指図の一覧
+  cases:
+    - name: 受注から製造指図が3件出ていて、1件は着手済み
+      given:
+        - {type: OT-002, values: {受注番号: SO-2026-00123}}
+        - {type: OT-003, values: {指図番号: WO-260412-007, 状態: 発行済}}
+        - {type: OT-003, values: {指図番号: WO-260412-008, 状態: 承認待ち}}
+        - {type: OT-003, values: {指図番号: WO-260412-009, 状態: 着手}}
+      expected: [WO-260412-007, WO-260412-008]
   basis: grounded
   refs: [EV-001-0010]
+  status: draft
+- id: CQ-012
+  question: 指定した時点で、受注に引き当てられる在庫の数量はいくつか
+  goals: [G-01]
+  path: [OT-005]
+  answerable: true
+  answer:
+    properties: [OT-005.数量]
+    aggregate: sum
+    at: OT-005.計上日時
+    group_by: [OT-005.品目, OT-005.所有者, OT-005.保管場所, OT-005.単位]
+    filters:
+      - {property: OT-005.品質区分, condition: 出荷に使える良品だけ, values: [良品]}
+      - {property: OT-005.引当状態, condition: まだどの受注にも引き当てていないものだけ, values: [未引当]}
+    expected: 品目・所有者・保管場所・単位ごとに数量が1つ
+  cases:
+    - name: 良品100のうち20を引当済み、別に品質保留40（時点の後の入庫は数えない）
+      at: 2026-04-01T09:00
+      given:
+        - {type: OT-005, values: {品目: A-1024, 所有者: 自社, 保管場所: 第1倉庫, 単位: 個, 品質区分: 良品, 引当状態: 未引当, 数量: 100, 計上日時: 2026-03-31T10:00}}
+        - {type: OT-005, values: {品目: A-1024, 所有者: 自社, 保管場所: 第1倉庫, 単位: 個, 品質区分: 品質保留, 引当状態: 未引当, 数量: 40, 計上日時: 2026-03-31T11:00}}
+        - {type: OT-005, values: {品目: A-1024, 所有者: 自社, 保管場所: 第1倉庫, 単位: 個, 品質区分: 良品, 引当状態: 未引当, 数量: -20, 計上日時: 2026-03-31T15:00}}
+        - {type: OT-005, values: {品目: A-1024, 所有者: 自社, 保管場所: 第1倉庫, 単位: 個, 品質区分: 良品, 引当状態: 引当済, 数量: 20, 計上日時: 2026-03-31T15:00}}
+        - {type: OT-005, values: {品目: A-1024, 所有者: 自社, 保管場所: 第1倉庫, 単位: 個, 品質区分: 良品, 引当状態: 未引当, 数量: 30, 計上日時: 2026-04-01T10:00}}
+      expected: 80
+  basis: proposed
+  rationale: 所要量計算に使う引当可能な数量を、品質保留と引当済みを除き、時点を指定して確かめるため。
   status: draft

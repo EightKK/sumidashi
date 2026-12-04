@@ -364,15 +364,30 @@ action_types:
   answerable: true
   answer:                          # expected when answerable (warning when missing)
     properties: [OT-005.指図番号]   # R in answer: the properties that hold the answer, OT-xxx.<property name or api_name>
+    aggregate: list                # O: list (default) | count | sum | min | max | avg; sum, min, max and avg take exactly one number property
+    at: OT-005.発行日時             # O: a date or datetime property that dates the facts: the question is asked as of a time,
+                                   #    and only objects whose value is at or before that time count
+    group_by: [OT-005.品目]         # O: the unit the answer is given per (one answer per 品目)
     filters:                       # O: conditions that narrow the objects
       - {property: OT-009.ロット番号, condition: 調べたいロットの番号}
-    expected: 製造指図が1件         # O: what a right answer looks like
+      - {property: OT-005.状態, condition: 着手前のもの, values: [発行済]}   # values O: the values the property must take
+    expected: 製造指図が1件         # O: what a right answer looks like, in words
+  cases:                           # O: acceptance examples, for the questions that decide whether the design is right
+    - name: 発行済1件と着手1件       # R
+      at: 2026-04-01T09:00          # C: required when answer.at is set; a date, or a date and time
+      given:                        # the objects that exist: each of an object type on the path
+        - {type: OT-005, values: {指図番号: WO-1, 状態: 発行済, 発行日時: 2026-03-31T10:00}}
+      expected: [WO-1]              # R: a number for count, sum, min, max, avg; for list, the title_property values
   reason: ...                      # C: required when answerable is false
   question_ref: Q-031              # C: required when answerable is false
   ...common
 ```
 
-A path is connected when each link type joins the object types on either side of it (either direction). Every property in `answer` (`properties` and `filters`) belongs to an object type on the path and exists in that type's `properties`; so a question is answerable only when the value itself is in the model, not just the object that would hold it.
+A path is connected when each link type joins the object types on either side of it (either direction). Every property the question uses (`properties`, `at`, `group_by`, `filters`, and the keys of each case's `given` values) belongs to an object type on the path and exists in that type's `properties`; so a question is answerable only when the value itself is in the model, not just the object that would hold it. A missing one is reported once per question, with every missing property: 「CQ-012 に答えられない: OT-005 にプロパティ「品質区分」がない」.
+
+Values in filter `values` and in `given` match the property's `type`: an `enum` value is one of its `values`, a `number` is a number, a `date` is `YYYY-MM-DD`, a `datetime` is `YYYY-MM-DDTHH:MM` (seconds and an offset or `Z` optional; a time with an offset is compared in UTC, one without as written), a `boolean` is `true` or `false`. A case's `at` may be either; a date alone means its 0:00. Dates YAML reads as date objects are kept as the ISO text they were written as.
+
+The validator computes a case's answer when the question is simple enough: every filter has `values`; the answer properties, filters, `at`, `group_by` and every `given` object are of one object type (no link is followed); the aggregate is a number, or `list` with the type's `title_property` among the answer properties. It keeps the objects whose `at` value is at or before the case's `at` and whose filter properties take one of the filter `values`, groups them by `group_by`, and aggregates. When the data form one group (or there is no `group_by`), the result is compared with `expected` (numbers numerically, lists as sets): a mismatch is an error 「期待値 80、与えたデータからは 120」. Otherwise the case is not computed, with the reason, and the site shows it as 手で確かめる. Each case's result (`pass`, `fail` or `not_evaluated` with `reason`, the computed answer and `expected`) is written to `_report.yaml` under `cq_cases`.
 
 ### `model/narrative.yaml` (docs) — prose only
 
@@ -420,6 +435,7 @@ Errors (exit 1):
 - Flow: `start` missing; step lane not in `lanes`; `next` target outside the flow; step unreachable from `start`; no step with `end: true`; step that cannot reach any `end: true` step; step with neither `next` nor `end: true`; step with both; decision with fewer than two branches; AC-lane step without `via`; system step without `function` (from stage 6); `as_is_refs` citing `to-be` evidence.
 - Function: no steps and not `supporting`; `supporting` without reason; `steps` and step `function` disagree; `entities` missing an entity its steps read or write; `proposed` without `goals`. Warning: an entity that no function creates (C).
 - Ontology: object type without `entity`; link type without `relationship` or not matching its direction or `cardinality`; `api_name` format or uniqueness; enum without `values`; reference without `target`; `from_states` values differ from entity states; competency question path not connected; `answer` without `properties`, or with a property that is not `OT-xxx.name`, whose object type is not on the path or that the type does not have; a filter without `property` and `condition`; `answerable: false` without `reason` and `question_ref`. Warnings: a write in a function's CRUD (C, U, D) missing from the effects of its action types; a function that writes but has no action type; an effect the function's CRUD does not have; an object type that no answerable question's path reaches; an answerable question without `answer`.
+- Competency question cases: a question that uses a property the model does not have, in `properties`, `at`, `group_by`, `filters` or a case's `given` (one line per question, listing them all: 「CQ-012 に答えられない: OT-005 にプロパティ「品質区分」がない」); `aggregate` outside its enum, or `sum`/`min`/`max`/`avg` without exactly one `number` property; `at` on a property that is not `date` or `datetime`; filter `values` not a non-empty list, or a value that does not match the property's type (an `enum` value outside its `values`); `cases` without `answer`; a case without `name` or `expected`, or without `at` when `answer.at` is set, or with an `at` that is no date; a `given` object without `type`, of a type not on the path, or with a value that does not match its property's type; `expected` that is not a number for `count`, `sum`, `min`, `max`, `avg`, or not a value or a list of values for `list`; a computed answer that differs from `expected` (「期待値 80、与えたデータからは 120」). Each message names the question and the case. Warnings: a `given` object that leaves out a property used by `filters`, `at` or `group_by` (the case does not test that condition); a case `at` without `answer.at`.
 - Questions: `answered` without `answer`, `answered_by`, `answered_at`, `answer_evidence`; `assumed` without `recommendation`; `affects` naming an item that does not exist.
 
 Warnings (printed, exit 0):

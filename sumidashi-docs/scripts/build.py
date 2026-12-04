@@ -1322,10 +1322,7 @@ class Site:
                 a = q.get("answer") if isinstance(q.get("answer"), dict) else {}
                 if a:
                     self.note(q["id"] + ".answer.expected", a.get("expected"))
-                    ans += self.dl([("答えになる値", "、".join(self.prop_ref(p) for p in as_list(a.get("properties")))),
-                                    ("絞り込む条件", "<br>".join(f'{self.prop_ref(f.get("property"))}：{esc(f.get("condition"))}'
-                                                           for f in as_list(a.get("filters")) if isinstance(f, dict))),
-                                    ("期待する答え", esc(a.get("expected")) if a.get("expected") else "")])
+                    ans += self.cq_answer(a) + self.cq_cases(q)
             else:
                 ans = f'<p class="notice">いまのモデルでは答えられない。{esc(q.get("reason"))} {self.ref(q.get("question_ref")) if q.get("question_ref") else ""}</p>'
             items.append(f'<li class="cq{" no" if not q.get("answerable") else ""}" id="{esc(q["id"])}" data-basis="{esc(q.get("basis"))}">'
@@ -1334,6 +1331,74 @@ class Site:
         B.append(self.section("cq", "コンピテンシー質問", self.kpis([(len(self.cqs) - n_no, "答えられる質問", "", None), (n_no, "答えられない質問", "モデルの穴", None, "warn" if n_no else "")])
                               + '<ol class="cqs">' + "".join(items) + "</ol>", "利用者がデータに尋ねる質問と、それに答えるオブジェクトとリンクのたどり方。"))
         self.write("ontology.html", "".join(B))
+
+    def cq_answer(self, a):
+        """A competency question's answer in words: the values, how they are combined and per what, as of when,
+        narrowed how, and what a right answer looks like."""
+        agg = a.get("aggregate") or "list"
+        how = [] if agg == "list" else [{"count": "件数", "sum": "合計", "min": "最小値", "max": "最大値", "avg": "平均"}.get(agg, agg) + "を求める"]
+        if a.get("group_by"):
+            how.append(f'{self.cq_props(a.get("group_by"))}ごとに答える')
+        filters = [f'{self.prop_ref(f.get("property"))}：{esc(f.get("condition"))}'
+                   + (f' <span class="muted small">とる値</span>{self.words([self.cq_value(v) for v in as_list(f.get("values"))])}' if f.get("values") else "")
+                   for f in as_list(a.get("filters")) if isinstance(f, dict)]
+        return self.dl([("答えになる値", "、".join(self.prop_ref(p) for p in as_list(a.get("properties")))),
+                        ("求め方", "。".join(how)),
+                        ("時点", f'{self.prop_ref(a["at"])}が問う時点以前のものだけを数える' if a.get("at") else ""),
+                        ("絞り込む条件", "<br>".join(filters)),
+                        ("期待する答え", esc(a.get("expected")) if a.get("expected") else "")])
+
+    def cq_props(self, refs):
+        """OT-005.品目, OT-005.所有者 as the object type chip once and the property names after it."""
+        groups = []
+        for r in as_list(refs):
+            m = re.match(r"^(OT-\d{3,})\.(.+)$", str(r))
+            ot, name = (m.group(1), m.group(2)) if m else (None, str(r))
+            if groups and groups[-1][0] == ot:
+                groups[-1][1].append(name)
+            else:
+                groups.append((ot, [name]))
+        return "、".join((f"{self.ref(ot)}の" if ot else "") + "・".join(f"<b>{esc(n)}</b>" for n in names) for ot, names in groups)
+
+    def cq_cases(self, q):
+        """Each case of a competency question as a small table: the objects it gives, the answer it expects, and
+        whether the validator got that answer from them (合格 / 不合格) or could not compute it (手で確かめる, with why)."""
+        results = as_list((self.report.get("cq_cases") or {}).get(q["id"]))
+        out = []
+        for i, c in enumerate([c for c in as_list(q.get("cases")) if isinstance(c, dict)]):
+            r = results[i] if i < len(results) and isinstance(results[i], dict) else {}
+            given = [g for g in as_list(c.get("given")) if isinstance(g, dict)]
+            cols = []
+            for g in given:
+                cols += [k for k in (g.get("values") or {}) if k not in cols]
+            rows = [[self.ref(g.get("type"))] + [esc(self.cq_value((g.get("values") or {})[k])) if k in (g.get("values") or {})
+                                                 else '<span class="none">―</span>' for k in cols] for g in given]
+            data = self.table(["型"] + [esc(k) for k in cols], rows, "cq-given", sortable=False) if given else '<span class="none">なし</span>'
+            if r.get("result") == "pass":
+                verdict = '<span class="badge s-reviewed cq-pass">合格</span>'
+            elif r.get("result") == "fail":
+                verdict = f'<span class="badge s-retired cq-fail">不合格</span> 与えたデータからは {esc(self.cq_value(r.get("computed")) or "該当なし")}'
+            else:
+                verdict = '<span class="tag cq-manual">手で確かめる</span>' + (f' <span class="muted small">{esc(r["reason"])}</span>' if r.get("reason") else "")
+            out.append(f'<div class="cq-case"><h4 class="sub-h">確かめる例：{esc(c.get("name"))}</h4>'
+                       + self.dl([("問う時点", esc(self.cq_value(c.get("at")))), ("与えるデータ", data),
+                                  ("期待する答え", esc(self.cq_value(c.get("expected")))), ("判定", verdict)]) + "</div>")
+        return "".join(out)
+
+    @staticmethod
+    def cq_value(v):
+        """A value of a case as written: whole numbers without .0, dates and times in ISO form, lists joined."""
+        if isinstance(v, list):
+            return "、".join(Site.cq_value(x) for x in v)
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        if isinstance(v, float) and v.is_integer():
+            return str(int(v))
+        if isinstance(v, dt.datetime):
+            return v.isoformat(timespec="seconds" if v.second else "minutes")
+        if isinstance(v, dt.date):
+            return v.isoformat()
+        return "" if v is None else str(v)
 
     def p_traceability(self):
         B = []
