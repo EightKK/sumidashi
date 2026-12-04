@@ -37,7 +37,7 @@ ID_PATTERNS = [
     ("PR", r"^PR-\d{2,}$"), ("G", r"^G-\d{2,}$"), ("AC", r"^AC-\d{2,}$"),
     ("XS", r"^XS-\d{2,}$"), ("T", r"^T-\d{3,}$"), ("E", r"^E-\d{3,}$"),
     ("R", r"^R-\d{3,}$"), ("BC", r"^BC-\d{2,}$"), ("CM", r"^CM-\d{2,}$"),
-    ("AG", r"^AG-\d{2,}$"), ("DE", r"^DE-\d{3,}$"), ("PL", r"^PL-\d{2,}$"),
+    ("AG", r"^AG-\d{2,}$"), ("DE", r"^DE-\d{3,}$"), ("PL", r"^PL-\d{2,}$"), ("BR", r"^BR-\d{3,}$"),
     ("BF", r"^BF-\d{2,}$"), ("F", r"^F-\d{3,}$"), ("OT", r"^OT-\d{3,}$"),
     ("LT", r"^LT-\d{3,}$"), ("AT", r"^AT-\d{3,}$"), ("CQ", r"^CQ-\d{3,}$"),
 ]
@@ -45,7 +45,7 @@ ID_RE = [(p, re.compile(r)) for p, r in ID_PATTERNS]
 OWNER_STAGE = {
     "S": 0, "EV": 0, "Q": 0, "A": 0, "C": 0,
     "PR": 1, "G": 1, "AC": 1, "XS": 1, "T": 2, "E": 3, "R": 3,
-    "BC": 4, "CM": 4, "AG": 4, "DE": 4, "PL": 4, "BF": 5, "STEP": 5,
+    "BC": 4, "CM": 4, "AG": 4, "DE": 4, "PL": 4, "BR": 4, "BF": 5, "STEP": 5,
     "F": 6, "OT": 7, "LT": 7, "AT": 7, "CQ": 7,
 }
 STAGE_FILES = [
@@ -105,13 +105,14 @@ SHAPES = {
     "domain.yaml": {"contexts": [dict(ITEM, classification="str", entities="strs", terms="strs")],
                     "context_map": [dict(ITEM, relation="str", **{"from": "str", "to": "str"})],
                     "aggregates": [dict(ITEM, context="str", root="str", members="strs", review="str",
-                                        invariants=[{"refs": "strs"}])],
+                                        invariants=[{"refs": "strs", "rule": "str"}])],
                     "events": [dict(ITEM, raised_by="str", consumers="strs")],
-                    "policies": [dict(ITEM, when="str", action="str", context="str")]},
+                    "policies": [dict(ITEM, when="str", action="str", context="str")],
+                    "rules": [dict(ITEM, entity="str", context="str", forbids=[{"from": "strs", "to": "str"}])]},
     "flows.yaml": [dict(ITEM, goals="strs", trigger_event="str", lanes="strs", start="str",
                         steps=[dict(ITEM, lane="str", type="str", via="str", change="str", function="str", event="str",
                                     reads="strs", writes="strs", resolves="strs", as_is_refs="strs", next="next",
-                                    end="bool")],
+                                    end="bool", transition={"entity": "str", "to": "str"})],
                         removed_steps=[{"as_is_refs": "strs", "refs": "strs"}])],
     "functions.yaml": [dict(ITEM, context="str", type="str", priority="str", change="str", actors="strs", steps="strs",
                             external_systems="strs", goals="strs", supporting="bool")],
@@ -767,9 +768,9 @@ class Validator:
             if not a.get("invariants"):
                 self.err(label, iid, "不変条件（invariants）のない集約は作らない")
             for inv in as_list(a.get("invariants")):
-                if not isinstance(inv, dict) or not inv.get("statement"):
-                    self.err(label, iid, "invariants の各要素は {statement, refs} で書く")
-                else:
+                if not isinstance(inv, dict) or not (inv.get("statement") or inv.get("rule")):
+                    self.err(label, iid, "invariants の各要素は {statement, refs} か {rule: BR-xxx} で書く")
+                elif inv.get("statement"):
                     self.text(label, iid, "invariant", inv["statement"])
             if a.get("review") == "required":
                 self.warn(label, iid, "集約の境界がレビュー待ち")
@@ -781,6 +782,17 @@ class Validator:
             iid = self.common(label, p, "policy")
             self.require(label, iid, p, ["name", "when", "then"])
             self.text(label, iid, "then", p.get("then"))
+        for r in as_list(d.get("rules")):
+            iid = self.common(label, r, "rule")
+            self.require(label, iid, r, ["statement"])
+            if r.get("statement") and not str(r["statement"]).rstrip().endswith("。"):
+                self.err(label, iid, "statement は「。」で終わる1文にする")
+            self.text(label, iid, "statement", r.get("statement"))
+            if r.get("forbids") and not r.get("entity"):
+                self.err(label, iid, "forbids を書くなら entity（どのエンティティの状態遷移か）が必要")
+            for fb in as_list(r.get("forbids")):
+                if not fb.get("from") or not fb.get("to"):
+                    self.err(label, iid, "forbids の各要素は {from: 状態（またはそのリスト）, to: 状態} で書く")
 
     def check_domain_refs(self):
         d = self.data.get("domain.yaml")
@@ -813,6 +825,8 @@ class Validator:
             for inv in as_list(a.get("invariants")):
                 if isinstance(inv, dict):
                     self.refs(label, iid, "invariants.refs", inv.get("refs"), {"EV"})
+                    if inv.get("rule"):
+                        self.ref(label, iid, "invariants.rule", inv["rule"], {"BR"})
             for e in [a.get("root")] + as_list(a.get("members")):
                 if e in owner and a.get("context") not in owner[e]:
                     self.warn(label, iid, f"{e} は集約のコンテキスト {a.get('context')} に属していない")
@@ -840,6 +854,66 @@ class Validator:
                 self.ref(label, iid, "action", p["action"], {"F", "AT"})
             if p.get("context"):
                 self.ref(label, iid, "context", p["context"], {"BC"})
+        self.check_rules_refs()
+
+    # ---------- business rules (stage 4; flows, functions and action types refer to them) ----------
+    def entity_states(self):
+        """E-xxx -> (states, {(from, to)} of its transitions), from concepts.yaml."""
+        c = self.data.get("concepts.yaml")
+        out = {}
+        for e in as_list(c.get("entities") if isinstance(c, dict) else []):
+            if e.get("id"):
+                trs = {(t.get("from"), t.get("to")) for t in as_list(e.get("transitions")) if isinstance(t, dict)}
+                out[e["id"]] = (as_list(e.get("states")), trs)
+        return out
+
+    @staticmethod
+    def is_rule_ref(v):
+        """An entry of a function's rules or an action type's preconditions that names a rule instead of stating one."""
+        return isinstance(v, str) and re.fullmatch(r"BR-\S+", v.strip()) is not None
+
+    def check_rules_refs(self):
+        """A rule's forbidden transitions name states of its entity, and the state model does not allow them."""
+        d = self.data.get("domain.yaml")
+        label = "model/domain.yaml"
+        ents = self.entity_states()
+        for r in as_list(d.get("rules") if isinstance(d, dict) else []):
+            iid, eid = r.get("id"), r.get("entity")
+            if r.get("context"):
+                self.ref(label, iid, "context", r["context"], {"BC"})
+            if not eid or not self.ref(label, iid, "entity", eid, {"E"}) or eid not in ents:
+                continue
+            states, trs = ents[eid]
+            for fb in as_list(r.get("forbids")):
+                froms, to = as_list(fb.get("from")), fb.get("to")
+                bad = [s for s in froms + [to] if s is not None and s not in states]
+                if bad:
+                    self.err(label, iid, f"forbids の「{'、'.join(map(str, bad))}」が {eid} の states にない")
+                    continue
+                allowed = [f"{s}→{to}" for s in froms if (s, to) in trs]
+                if allowed:
+                    self.err(label, iid, f"禁じている {'、'.join(allowed)} が {eid} の transitions にある（状態遷移がルールに反する）")
+
+    def check_rule_use(self):
+        """A rule that nothing references is a sentence, not a rule: say where it applies."""
+        d = self.data.get("domain.yaml")
+        if not isinstance(d, dict):
+            return
+        used = set()
+        for a in as_list(d.get("aggregates")):
+            used.update(inv.get("rule") for inv in as_list(a.get("invariants")) if isinstance(inv, dict))
+        for fl in as_list(self.data.get("flows.yaml")):
+            for s in as_list(fl.get("steps")):
+                used.update(n.get("rule") for n in as_list(s.get("next")) if isinstance(n, dict) and isinstance(n.get("rule"), str))
+        for f in as_list(self.data.get("functions.yaml")):
+            used.update(v.strip() for v in as_list(f.get("rules")) if self.is_rule_ref(v))
+        onto = self.data.get("ontology.yaml")
+        for a in as_list(onto.get("action_types") if isinstance(onto, dict) else []):
+            used.update(v.strip() for v in as_list(a.get("preconditions")) if self.is_rule_ref(v))
+        for r in as_list(d.get("rules")):
+            if r.get("id") and r["id"] not in used and r.get("status") != "retired":
+                self.warn("model/domain.yaml", r["id"], "どこにも適用されていないルール（集約の invariants、業務フローの分岐の rule、"
+                                                       "機能の rules、アクション型の preconditions から ID で参照する）")
 
     # ---------- stage 5 ----------
     def check_flows(self):
@@ -875,6 +949,7 @@ class Validator:
 
     def check_flows_refs(self):
         label = "model/flows.yaml"
+        ents = self.entity_states()
         for fl in as_list(self.data.get("flows.yaml")):
             iid = fl.get("id")
             self.refs(label, iid, "goals", fl.get("goals"), {"G"})
@@ -911,6 +986,7 @@ class Validator:
                     self.ref(label, sid, "event", s["event"], {"DE"})
                 elif s.get("type") == "event":
                     self.err(label, sid, "type: event の手順には event（DE）が必要")
+                self.check_step_states(label, sid, s, ents)
                 if s.get("change") in ("new", "changed") and not s.get("resolves"):
                     no_resolves.append(sid.split("-")[-1])
                 if s.get("change") in ("changed", "kept") and not s.get("as_is_refs"):
@@ -971,6 +1047,118 @@ class Validator:
             todo.extend(edges.get(cur, []))
         return seen
 
+    @staticmethod
+    def branch_state(n):
+        """(entity, [states]) of a branch taken in a known state ({when, to, state: {entity, in}}), else None."""
+        st = n.get("state") if isinstance(n, dict) else None
+        if not isinstance(st, dict) or not isinstance(st.get("entity"), str) or not st["entity"]:
+            return None
+        ins = st.get("in")
+        ins = [ins] if isinstance(ins, str) else ins
+        if not isinstance(ins, list) or not ins or not all(isinstance(x, str) and x for x in ins):
+            return None
+        return st["entity"], ins
+
+    def check_step_states(self, label, sid, s, ents):
+        """A step's transition and its branches' state and rule: what the path check follows."""
+        tr = s.get("transition")
+        if tr is not None:
+            eid, to = tr.get("entity"), tr.get("to")
+            if not eid or not to:
+                self.err(label, sid, "transition は {entity: E-xxx, to: 状態} で書く")
+            elif self.ref(label, sid, "transition.entity", eid, {"E"}) and eid in ents:
+                if to not in ents[eid][0]:
+                    self.err(label, sid, f"transition.to「{to}」が {eid} の states にない")
+                if eid not in as_list(s.get("writes")):
+                    self.err(label, sid, f"transition の {eid} が writes にない（状態を変える手順はそのエンティティを書く）")
+        unread = []
+        for n in as_list(s.get("next")):
+            if not isinstance(n, dict):
+                continue
+            when = n.get("when")
+            if "rule" in n:
+                if isinstance(n["rule"], str) and n["rule"].strip():
+                    self.ref(label, sid, "next.rule", n["rule"], {"BR"})
+                else:
+                    self.err(label, sid, f"分岐「{when}」の rule は BR-xxx の ID で書く")
+            if "state" not in n:
+                continue
+            st = self.branch_state(n)
+            if st is None:
+                self.err(label, sid, f"分岐「{when}」の state は {{entity: E-xxx, in: [状態, ...]}} で書く")
+                continue
+            eid, ins = st
+            if self.ref(label, sid, "next.state.entity", eid, {"E"}) and eid in ents:
+                bad = [x for x in ins if x not in ents[eid][0]]
+                if bad:
+                    self.err(label, sid, f"分岐「{when}」の state.in「{'、'.join(bad)}」が {eid} の states にない")
+                if eid not in as_list(s.get("reads")) and eid not in unread:
+                    unread.append(eid)
+        for eid in unread:
+            self.warn(label, sid, f"分岐が {eid} の状態で分かれるのに、この手順の reads に {eid} がない")
+
+    def state_changes(self, start, eid, steps):
+        """The first steps on the paths from start that move eid to another state: [(step id, state)].
+        A path also stops at a step whose own branches test eid's state again."""
+        found, seen, todo = [], set(), [start]
+        while todo:
+            cur = todo.pop()
+            if cur in seen or cur not in steps:
+                continue
+            seen.add(cur)
+            s = steps[cur]
+            tr = s.get("transition")
+            if isinstance(tr, dict) and tr.get("entity") == eid and tr.get("to"):
+                found.append((cur, tr["to"]))
+                continue
+            if any((self.branch_state(n) or ("",))[0] == eid for n in as_list(s.get("next"))):
+                continue
+            todo.extend(n.get("to") if isinstance(n, dict) else n for n in as_list(s.get("next")))
+        return sorted(found)
+
+    def check_rule_paths(self):
+        """Follow each branch taken in a known state to the steps that change that state. A change that a rule
+        forbids, or that the entity's transitions do not have, is an error naming the rule and the steps."""
+        label = "model/flows.yaml"
+        ents = self.entity_states()
+        forbidden = defaultdict(list)   # (entity, from, to) -> [rule]
+        d = self.data.get("domain.yaml")
+        for r in as_list(d.get("rules") if isinstance(d, dict) else []):
+            if r.get("status") == "retired":
+                continue
+            for fb in as_list(r.get("forbids")):
+                for f in as_list(fb.get("from")):
+                    forbidden[(r.get("entity"), f, fb.get("to"))].append(r)
+        for fl in as_list(self.data.get("flows.yaml")):
+            steps = {s.get("id"): s for s in as_list(fl.get("steps")) if s.get("id")}
+            for sid, s in steps.items():
+                for n in as_list(s.get("next")):
+                    st = self.branch_state(n)
+                    if not st or st[0] not in ents:
+                        continue
+                    eid, ins = st
+                    states, trs = ents[eid]
+                    ins = [x for x in ins if x in states]   # other states are reported by check_step_states
+                    for tid, to in self.state_changes(n.get("to"), eid, steps):
+                        if to not in states:
+                            continue
+                        by_rule, missing = defaultdict(list), []
+                        for x in ins:
+                            if x == to:
+                                continue
+                            for r in forbidden.get((eid, x, to), []):
+                                by_rule[r.get("id")].append(x)
+                            # without transitions the state model is not drawn yet (a warning of its own): nothing to miss
+                            if not forbidden.get((eid, x, to)) and trs and (x, to) not in trs:
+                                missing.append(x)
+                        head, tail = f"分岐「{n.get('when')}」（{eid} が ", f"）から {tid} で {to} に遷移する"
+                        for rid, xs in by_rule.items():
+                            stmt = ((self.items.get(rid) or {}).get("item") or {}).get("statement")
+                            self.err(label, sid, head + "・".join(xs) + tail + f"。{rid}（{stmt}）に反する")
+                        if missing:
+                            self.err(label, sid, head + "・".join(missing) + tail + f"が、{eid} の transitions に "
+                                     + "、".join(f"{x}→{to}" for x in missing) + " がない")
+
     def as_is_tense(self, label, owner, ids, field="as_is_refs"):
         """as_is_refs are the current way of working, so they must not cite to-be evidence."""
         for e in as_list(ids):
@@ -998,7 +1186,8 @@ class Validator:
                 if f.get(k) is not None and not isinstance(f.get(k), list):
                     self.err(label, iid, f"{k} はリストで書く")
                 for v in as_list(f.get(k)):
-                    self.text(label, iid, k, v)
+                    if not (k == "rules" and self.is_rule_ref(v)):   # a BR ID: its statement is checked in domain.yaml
+                        self.text(label, iid, k, v)
             if f.get("summary") and not str(f["summary"]).rstrip().endswith("。"):
                 self.err(label, iid, "summary は「。」で終わる文にする")
             if not f.get("steps") and not f.get("supporting"):
@@ -1035,6 +1224,9 @@ class Validator:
             ents = f.get("entities") if isinstance(f.get("entities"), dict) else {}
             for e in ents:
                 self.ref(label, iid, "entities", e, {"E"})
+            for r in as_list(f.get("rules")):
+                if self.is_rule_ref(r):
+                    self.ref(label, iid, "rules", r.strip(), {"BR"})
             for sid in as_list(f.get("steps")):
                 if sid in step_obj and step_fn.get(sid) != iid:
                     self.err(label, iid, f"steps に {sid} があるが、その手順の function は {step_fn.get(sid)}")
@@ -1162,6 +1354,9 @@ class Validator:
             iid = a.get("id")
             self.ref(label, iid, "function", a.get("function"), {"F"})
             self.refs(label, iid, "actors", a.get("actors"), {"AC"})
+            for pre in as_list(a.get("preconditions")):
+                if self.is_rule_ref(pre):
+                    self.ref(label, iid, "preconditions", pre.strip(), {"BR"})
             for eff in as_list(a.get("effects")):
                 if not isinstance(eff, dict) or len(eff) != 1:
                     self.err(label, iid, "effects の各要素は {create|modify|delete|raise: ID} で書く")
@@ -1625,10 +1820,13 @@ class Validator:
             self.check_domain_refs()
         if self.stage >= 5:
             self.check_flows_refs()
+            self.check_rule_paths()
         if self.stage >= 6:
             self.check_functions_refs()
         if self.stage >= 7:
             self.check_ontology_refs()
+        if self.stage >= 4:
+            self.check_rule_use()
         self.check_question_links()
         self.glossary_wording()
         self.orphans()

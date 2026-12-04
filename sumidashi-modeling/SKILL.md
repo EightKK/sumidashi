@@ -111,12 +111,13 @@ Conceptual level only: business things and how they relate. No physical tables, 
 
 ### 4. Domain model
 
-`contexts` (`BC-##`), `context_map` (`CM-##`), `aggregates` (`AG-##`), `events` (`DE-###`), `policies` (`PL-##`).
+`contexts` (`BC-##`), `context_map` (`CM-##`), `aggregates` (`AG-##`), `events` (`DE-###`), `policies` (`PL-##`), and `rules` (`BR-###`) where needed.
 
 - Contexts: language models tend to cut contexts too fine. Start from where the language or the owning team changes; three to seven contexts fit most systems; merge contexts that cannot be explained separately in one sentence each. Every entity belongs to exactly one context. Shared concepts are referenced by ID, not duplicated.
 - Aggregates: boundaries are the least reliable part of machine-drafted domain models, so mark each `review: required` until the user confirms it, and state the invariant that justifies the boundary. No invariant means no aggregate.
 - Events: name in past or passive form; `raised_by` an aggregate, a flow step or a function; `consumers` are policies, contexts or external systems.
 - Policies: 「〜されたら〜する」 reactions linking an event (`when`) to a following action (`action`: a function).
+- Rules: when one judgement recurs (着手済みの製造指図は取り消せない、品質保留中のロットは出荷しない、承認前の発注は送らない), write it once in `rules` with a one-sentence `statement`, and cite its ID everywhere else instead of restating it: an aggregate's invariant (`{rule: BR-001}`), and in later stages a flow branch, a function's `rules` and an action type's `preconditions`. When it is about an entity's states, add `entity` and `forbids` (the state changes it rules out); the entity's `transitions` must not contain them. At the gate, list the rules with their statements so the user confirms each one once; a rule restated in several places gets confirmed several times, in slightly different words.
 
 ### 5. To-be business flows
 
@@ -126,6 +127,7 @@ One flow per business outcome, written as swimlane data. See schema.md for every
 - Lanes are actors, external systems or `SYS` (the new system). Every step in an actor lane says `via: system | manual | paper`; this is how a reader sees which person steps use the system.
 - `start` names the first step. Every step has `next`, or `end: true` if the flow ends there. Decisions branch with `{when, to}`.
 - Link flows through events: when a flow starts because another flow raised an event, set `trigger_event`.
+- When a decision depends on an entity's state (着手済みか、品質保留中か、出荷許可済みか、承認済みか), give each branch `state: {entity, in: [states]}` and, where a rule decides it, `rule: BR-xxx`; the step reads that entity. Give a step that changes the state `transition: {entity, to}`; it writes that entity. The validator follows each branch to the next state changes and names the rule and steps when a path breaks a rule, or makes a change the entity's `transitions` do not have.
 - `new` and `changed` steps point to the pain evidence they resolve (`resolves`). `changed` and `kept` steps cite the as-is evidence they are compared with (`as_is_refs`); it must be `as-is` or `mixed` evidence, never `to-be`. For a renewal, this is the as-is baseline: without it, `kept` and `changed` are unverifiable claims.
 - Keep a flow to roughly 7-15 steps; split by outcome when longer. Cover exception paths that evidence mentions (取消, 差戻し, 不良): a send-back is a `next` to an earlier step, and the site draws it as a loop. Every step must be able to reach an `end: true` step, so a send-back loop needs a branch that leaves it.
 - Give each step a short `description` when the action alone does not say what happens (what is checked, what is decided, what is handed over), and the flow a `frequency`. These are what make the flow in the documents readable to the people who do the work.
@@ -138,7 +140,7 @@ Derive functions from flow steps, not from imagination: collect the steps that t
 - A function's `steps` and the steps' `function` must agree in both directions.
 - The function's `entities` CRUD map covers everything its steps read (R) or write (C or U).
 - A `proposed` function names the goals it serves.
-- Write `inputs`, `outputs` and `rules` (one business rule per sentence) wherever evidence or the flow gives them. A function list without them is a list of names; with them it is the start of a specification.
+- Write `inputs`, `outputs` and `rules` (one business rule per sentence) wherever evidence or the flow gives them. A function list without them is a list of names; with them it is the start of a specification. A rule already in `domain.yaml` is cited by its ID (`rules: [BR-001]`), not written again.
 
 ### 7. Ontology and competency questions
 
@@ -146,7 +148,7 @@ A lightweight, property-graph ontology in the manner of object, link and action 
 
 - Object types come from entities; each property names the entity `attribute` it comes from, or is a `reference` to another object type. A status property uses `from_states: true` so its values stay equal to the entity's states.
 - Link types come from relationships and must match their direction and multiplicity (`cardinality`).
-- Action types come from functions. Every function whose `entities` has C, U or D gets at least one action type; a function the system runs by itself gets `actors: []`. Take `effects` from that CRUD (C → `create`, U → `modify`, D → `delete`) instead of writing them by hand, and add only what the CRUD cannot tell: name, actors, parameters, preconditions and the events raised. When one function has several actions (approve and send back), split its CRUD between them so that together they cover all of it.
+- Action types come from functions. Every function whose `entities` has C, U or D gets at least one action type; a function the system runs by itself gets `actors: []`. Take `effects` from that CRUD (C → `create`, U → `modify`, D → `delete`) instead of writing them by hand, and add only what the CRUD cannot tell: name, actors, parameters, preconditions (a business rule by its ID, `BR-001`) and the events raised. When one function has several actions (approve and send back), split its CRUD between them so that together they cover all of it.
 - `api_name`: PascalCase for object types, camelCase for properties and actions, unique.
 - Add taxonomy (`is_a`) only where evidence shows real subtypes.
 

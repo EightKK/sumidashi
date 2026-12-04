@@ -77,12 +77,12 @@ PAGES = [(f, t) for _, ps in NAV for f, t in ps]
 GROUP_OF = {f: g for g, ps in NAV for f, _ in ps}
 
 ID_RE = re.compile(r"^(BF-\d{2,}-S\d{2,}|EV-(?:\d{3,}|USER)-\d{4,}|S-(?:\d{3,}|USER)|[QAC]-\d{3,}|"
-                   r"(?:PR|G|AC|XS|BC|CM|AG|PL|BF)-\d{2,}|(?:T|E|R|DE|F|OT|LT|AT|CQ)-\d{3,})$")
+                   r"(?:PR|G|AC|XS|BC|CM|AG|PL|BF)-\d{2,}|(?:T|E|R|DE|BR|F|OT|LT|AT|CQ)-\d{3,})$")
 PAGE_OF = {
     "PR": "index.html", "G": "index.html", "AC": "actors.html", "XS": "actors.html",
     "T": "glossary.html", "E": "data-model.html", "R": "data-model.html",
     "BC": "domain-model.html", "CM": "domain-model.html", "AG": "domain-model.html",
-    "DE": "domain-model.html", "PL": "domain-model.html", "BF": "flows.html", "STEP": "flows.html",
+    "DE": "domain-model.html", "PL": "domain-model.html", "BR": "domain-model.html", "BF": "flows.html", "STEP": "flows.html",
     "F": "functions.html", "OT": "ontology.html", "LT": "ontology.html", "AT": "ontology.html",
     "CQ": "ontology.html", "S": "sources.html", "EV": "sources.html",
     "Q": "issues.html", "A": "issues.html", "C": "issues.html",
@@ -90,7 +90,7 @@ PAGE_OF = {
 KIND_LABEL = {
     "problem": "課題", "goal": "目標", "actor": "アクター", "xs": "外部システム", "term": "用語",
     "entity": "エンティティ", "rel": "関連", "context": "コンテキスト", "cmap": "コンテキスト間の関係",
-    "agg": "集約", "event": "ドメインイベント", "policy": "ポリシー", "flow": "業務フロー",
+    "agg": "集約", "event": "ドメインイベント", "policy": "ポリシー", "rule": "業務ルール", "flow": "業務フロー",
     "step": "業務フローの手順", "function": "機能", "ot": "オブジェクト型", "lt": "リンク型",
     "at": "アクション型", "cq": "コンピテンシー質問", "question": "未決事項", "source": "根拠資料",
     "evidence": "根拠",
@@ -201,6 +201,7 @@ class Site:
         d = self.y("model/domain.yaml", {}) or {}
         self.ctxs, self.cmap = as_list(d.get("contexts")), as_list(d.get("context_map"))
         self.aggs, self.events, self.policies = as_list(d.get("aggregates")), as_list(d.get("events")), as_list(d.get("policies"))
+        self.rules = as_list(d.get("rules"))
         self.flows = as_list(self.y("model/flows.yaml", []))
         self.fns = as_list(self.y("model/functions.yaml", []))
         o = self.y("model/ontology.yaml", {}) or {}
@@ -232,6 +233,7 @@ class Site:
         reg("agg", self.aggs)
         reg("event", self.events)
         reg("policy", self.policies)
+        reg("rule", self.rules)
         reg("flow", self.flows)
         for fl in self.flows:
             reg("step", as_list(fl.get("steps")))
@@ -954,6 +956,11 @@ class Site:
             else:
                 states = ('<h4 class="sub-h">状態</h4><p>' + self.words(e["states"]) + '</p>'
                           '<p class="notice">どの状態からどの状態へ移るか（状態遷移）は、まだ定義されていない。</p>')
+        rules = [r for r in self.rules if r.get("entity") == eid]
+        if rules:
+            states += '<h4 class="sub-h">業務ルール</h4><ul class="plain">' + "".join(
+                f'<li>{self.rule_ref(r["id"])}' + (f'<span class="muted small">禁じる遷移：{self.forbids_html(r, "、")}</span>' if r.get("forbids") else "")
+                + "</li>" for r in rules) + "</ul>"
         rels = [r for r in self.rels if eid in (r.get("from"), r.get("to"))]
         crud = {f["id"]: (f.get("entities") or {}).get(eid) for f in self.fns if (f.get("entities") or {}).get(eid)}
         use = ""
@@ -1014,14 +1021,23 @@ class Site:
             self.legend([("sw-cmd", "機能・操作"), ("sw-ev", "ドメインイベント"), ("sw-pol", "ポリシー"), ("sw-agg", "集約"), ("sw-ext", "外部システム"), ("sw-flow", "業務フロー")]))))
         cards = []
         for a in self.aggs:
-            inv = "".join(f'<li>{self.autolink(self.note(a["id"] + ".inv", i.get("statement")), None, a.get("context"))}{self.evrefs(i.get("refs"))}</li>'
-                          for i in as_list(a.get("invariants")) if isinstance(i, dict))
+            inv = "".join(self.invariant_html(a, i) for i in as_list(a.get("invariants")) if isinstance(i, dict))
             body = ((f'<p class="notice">境界はレビュー待ち。下の不変条件を守るため、このまとまりを一度に更新する。</p>' if a.get("review") == "required" else "")
                     + self.dl([("コンテキスト", self.ref(a.get("context"))), ("ルート", self.ref(a.get("root"))), ("メンバー", self.refs(a.get("members"), empty="ルートのみ"))])
                     + f'<h4 class="sub-h">不変条件（常に守るルール）</h4><ol class="inv">{inv}</ol>')
             aside = '<span class="badge review">境界レビュー待ち</span>' if a.get("review") == "required" else ""
             cards.append(self.card(a, esc(a.get("name")), body, "agg", aside))
         B.append(self.section("aggregates", "集約", '<div class="grid2">' + "".join(cards) + "</div>"))
+        if self.rules:
+            cards = []
+            for r in self.rules:
+                self.note(r["id"] + ".statement", r.get("statement"))
+                body = self.dl([("エンティティ", self.ref(r["entity"]) if r.get("entity") else ""),
+                                ("禁じる状態遷移", self.forbids_html(r)), ("コンテキスト", self.ref(r["context"]) if r.get("context") else "")])
+                cards.append(self.card(r, esc(r.get("statement")), body, "rule"))
+            B.append(self.section("rules", "業務ルール", '<div class="grid2">' + "".join(cards) + "</div>",
+                                  "集約の不変条件、業務フローの分岐、機能のルール、アクション型の事前条件が、同じ判断をこのIDで参照する。"
+                                  "各カードの使用箇所が、そのルールを適用している所。"))
         rows = []
         for e in self.events:
             self.note(e["id"] + ".name", e.get("name"))
@@ -1036,6 +1052,36 @@ class Site:
             cards.append(self.card(p, esc(p.get("name")), body, "policy"))
         B.append(self.section("policies", "ポリシー（〜されたら〜する）", '<div class="grid2">' + "".join(cards) + "</div>"))
         self.write("domain-model.html", "".join(B))
+
+    def invariant_html(self, a, i):
+        """An invariant: its own statement, or the business rule it names."""
+        text = self.autolink(self.note(a["id"] + ".inv", i.get("statement")), None, a.get("context")) if i.get("statement") else ""
+        if i.get("rule"):
+            text = f'{self.ref(i["rule"], False)} {text}' if text else self.rule_ref(i["rule"])
+        return f'<li>{text}{self.evrefs(i.get("refs"))}</li>'
+
+    # a business rule has one card (domain-model.html); everywhere else its ID links there, shown with its statement
+    def rule_ref(self, rid):
+        """The rule's ID chip and its statement as text: a chip does not wrap, and statements are long."""
+        rid = rid.strip()
+        return f'{self.ref(rid, False)} <span>{self.autolink(self.items.get(rid, ("", {}))[1].get("statement"))}</span>'
+
+    def is_rule(self, v):
+        return isinstance(v, str) and self.items.get(v.strip(), ("",))[0] == "rule"
+
+    def rule_or_text(self, v, link_terms=True):
+        """An entry of a function's rules or an action type's preconditions: a rule ID or a sentence."""
+        if self.is_rule(v):
+            return self.rule_ref(v)
+        return self.autolink(v) if link_terms else esc(v)
+
+    def rule_plain(self, v):
+        """The same in plain text (CSV, diagram tooltips): 「BR-001 着手済みの製造指図は取り消せない。」."""
+        return f'{v.strip()} {self.items[v.strip()][1].get("statement")}' if self.is_rule(v) else str(v)
+
+    def forbids_html(self, r, sep="<br>"):
+        return sep.join(f'{esc("・".join(map(str, as_list(fb.get("from")))))} → {esc(fb.get("to"))}'
+                        for fb in as_list(r.get("forbids")) if isinstance(fb, dict))
 
     def event_consumers(self, e):
         """Policies derived from `when` first, then the other written consumers (BC, XS): the table agrees with the wiring."""
@@ -1140,7 +1186,17 @@ class Site:
                 self.note(s["id"] + ".description", s.get("description"))
                 nxt = []
                 for n in as_list(s.get("next")):
-                    nxt.append(f'{esc(n.get("when"))} → {self.ref(n.get("to"), False)}' if isinstance(n, dict) else f'→ {self.ref(n, False)}')
+                    if not isinstance(n, dict):
+                        nxt.append(f'→ {self.ref(n, False)}')
+                        continue
+                    cell = f'{esc(n.get("when"))} → {self.ref(n.get("to"), False)}'
+                    st = n.get("state")
+                    if isinstance(st, dict) and st.get("entity"):   # the branch is taken in these states
+                        cell += (f'<br><span class="small">{self.ref(st["entity"])}が'
+                                 f'<b>{esc("・".join(map(str, as_list(st.get("in")))))}</b></span>')
+                    if n.get("rule"):
+                        cell += f'<br><span class="small">{self.rule_ref(n["rule"])}</span>'
+                    nxt.append(cell)
                 if s.get("end"):
                     nxt.append('<span class="tag t-end">終了</span>')
                 data = ""
@@ -1150,6 +1206,9 @@ class Site:
                     data += '<div><span class="lbl">更新</span>' + self.refs(s["writes"]) + "</div>"
                 if s.get("event"):
                     data += f'<div><span class="lbl">イベント</span>{self.ref(s["event"])}</div>'
+                tr = s.get("transition")
+                if isinstance(tr, dict) and tr.get("entity"):
+                    data += f'<div><span class="lbl">状態</span>{self.ref(tr["entity"])}を<b>{esc(tr.get("to"))}</b>にする</div>'
                 basis = s.get("basis") or fl.get("basis")
                 rows.append(([f'<span class="cid" id="{esc(s["id"])}">{esc(s["id"])}</span>',
                               f'<b>{self.autolink(s.get("action"))}</b>' + (f'<p class="muted small">{self.autolink(s.get("description"))}</p>' if s.get("description") else "")
@@ -1199,7 +1258,8 @@ class Site:
                 fid = f["id"]
                 self.note(fid + ".summary", f.get("summary"))
                 for r in as_list(f.get("rules")):
-                    self.note(fid + ".rules", r)
+                    if not self.is_rule(r):
+                        self.note(fid + ".rules", r)
                 steps = "".join(f'<li>{self.ref(s["id"], False)}<span class="muted">{esc(self.flow_of[s["id"]].get("name"))}</span>　{esc(s.get("action"))}</li>'
                                 for s in self.fn_steps.get(fid, []))
                 left = (f'<h4 class="sub-h">使われる手順</h4><ul class="plain">{steps}</ul>' if steps
@@ -1210,7 +1270,7 @@ class Site:
                     left += '<h4 class="sub-h">出力</h4>' + self.ul([esc(x) for x in as_list(f.get("outputs"))], "io")
                 right = ""
                 if f.get("rules"):
-                    right += '<h4 class="sub-h">ルール</h4><ol class="rules">' + "".join(f"<li>{self.autolink(r)}</li>" for r in as_list(f.get("rules"))) + "</ol>"
+                    right += '<h4 class="sub-h">ルール</h4><ol class="rules">' + "".join(f"<li>{self.rule_or_text(r)}</li>" for r in as_list(f.get("rules"))) + "</ol>"
                 right += '<h4 class="sub-h">扱うデータ</h4><ul class="crud-list">' + "".join(f"<li>{self.crud(v)}{self.ref(e)}</li>" for e, v in (f.get("entities") or {}).items()) + "</ul>"
                 if f.get("external_systems"):
                     right += f'<h4 class="sub-h">外部システム</h4>{self.refs(f.get("external_systems"))}'
@@ -1238,7 +1298,7 @@ class Site:
             effs = [e for e in as_list(a.get("effects")) if isinstance(e, dict) and e]
             raised = [v for e in effs for k, v in e.items() if k == "raise"]
             sub = D.wrap("起こす：" + "・".join(self.name_of(r) for r in raised), 200, 11, 2) if raised else []
-            tip = "\n".join([f'{a["id"]} {a.get("name")}（{a.get("api_name")}）'] + [f"前提：{x}" for x in as_list(a.get("preconditions"))])
+            tip = "\n".join([f'{a["id"]} {a.get("name")}（{a.get("api_name")}）'] + [f"前提：{self.rule_plain(x)}" for x in as_list(a.get("preconditions"))])
             acts.append({"id": a["id"], "kicker": f'{a["id"]}・{a.get("function", "")}', "title": D.wrap(a.get("name"), 200, 13, 2),
                          "sub": sub, "cls": "n-at", "href": f'#{a["id"]}', "tip": tip})
             for who in as_list(a.get("actors")) or ["SYS"]:
@@ -1309,7 +1369,7 @@ class Site:
         cards = []
         for a in self.ats:
             body = self.dl([("api_name", f'<code>{esc(a.get("api_name"))}</code>'), ("機能", self.ref(a.get("function"))), ("実行者", self.refs(a.get("actors"), empty="システム")),
-                            ("パラメータ", self.words(a.get("parameters"))), ("事前条件", self.ul([esc(x) for x in as_list(a.get("preconditions"))], "plain")),
+                            ("パラメータ", self.words(a.get("parameters"))), ("事前条件", self.ul([self.rule_or_text(x, link_terms=False) for x in as_list(a.get("preconditions"))], "plain")),
                             ("効果", '<div class="effs">' + "".join(f"<div>{eff(e)}</div>" for e in as_list(a.get("effects"))) + "</div>")])
             cards.append(self.card(a, esc(a.get("name")), body, "at"))
         B.append(self.section("action-types", "アクション型", '<div class="grid2">' + "".join(cards) + "</div>"))
@@ -1601,7 +1661,7 @@ class Site:
             w.writerow([f.get("id"), f.get("name"), f.get("category"), f.get("context"), L["ftype"].get(f.get("type"), f.get("type")),
                         f.get("summary"), " ".join(as_list(f.get("actors"))), " ".join(as_list(f.get("steps"))),
                         " ".join(f"{k}:{v}" for k, v in (f.get("entities") or {}).items()), "／".join(as_list(f.get("inputs"))),
-                        "／".join(as_list(f.get("outputs"))), "／".join(as_list(f.get("rules"))), " ".join(as_list(f.get("external_systems"))),
+                        "／".join(as_list(f.get("outputs"))), "／".join(self.rule_plain(r) for r in as_list(f.get("rules"))), " ".join(as_list(f.get("external_systems"))),
                         L["priority"].get(f.get("priority"), f.get("priority")), L["change"].get(f.get("change"), f.get("change")),
                         L["basis"].get(f.get("basis"), f.get("basis")), L["status"].get(f.get("status"), f.get("status"))])
         # UTF-8 with BOM so that Excel opens Japanese correctly.
