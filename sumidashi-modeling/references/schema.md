@@ -89,6 +89,21 @@ An `extracted` source has at least one evidence record; a source with nothing wo
 
 Map `ID(S)` → `{sha256, files}` for every extracted source whose `path` (or `members`) is a local file or folder, relative to the project root. Later runs warn when a recorded file changed or disappeared. Not edited by hand.
 
+### `sources/derived/<S-ID>/extract.yaml` and `changes.yaml` — written by `extract.py`
+
+Mechanical extract of a DDL (`.sql`, `.ddl`) or Excel (`.xlsx`, `.xlsm`) source. Deterministic (no timestamps); not edited by hand.
+
+| Field | Content |
+|---|---|
+| `source`, `file`, `sha256`, `dated` | the source, its file (relative to the project root), the file's SHA-256, the index entry's `dated` when present. A source with several supported files has `files: [{file, sha256, format}]` instead of `file`, `sha256` is taken over all of them, and item keys start with `<file name>::` |
+| `extractor`, `format` | `extract.py <version>`; `ddl` or `spreadsheet` |
+| `items` | list; each has a stable `key` (`table/<t>`, `column/<t>.<c>`, `primary_key/<t>`, `foreign_key/<t>.<name or columns>`, `unique/…`, `index/…`, `check/…`; `sheet/<name>`, `header/<sheet>/<row>`, `data/<sheet>/<row>`, `merged/<sheet>/<range>`, `defined_name/<name>`), a `locator` in the evidence style (`production.sql:40-71`, `シート『製造』!A1:F1`) and its content (`type`, `nullable`, `default`, `comment`, `columns`, `references`, `cells`, `rows`, `hidden`, `used_range`, `tsv` ...) |
+| `unprocessed` | list of `{locator, reason}`: what was not read (procedures, triggers, views, data inserts, unknown statements, drawings, comments, pivot tables, macros, cells beyond the TSV cap) |
+
+Spreadsheets also get `<sheet name>.tsv` per sheet in the same folder: first row the column letters, first column the row numbers, cached values (not formulas), empty rows left out.
+
+When the file's SHA-256 differs from the one in an existing `extract.yaml`, the new extract replaces it and `changes.yaml` is written: `old_sha256`, `new_sha256`, the item keys with locators as `added`, `removed`, `changed` (`old_locator`, `new_locator`, `fields`) and `moved` (same content, new place), `cell_changes` (spreadsheet cells whose value changed, compared with the previous TSV), and `reread_evidence`: evidence records of that source (`id`, `locator`, `reason`, `item`) whose `locator` lies in a changed or removed item or on a changed cell. With an unchanged file nothing is rewritten.
+
 ### `evidence/S-###.yaml` — list of evidence records, one file per source
 
 | Field | | Values / meaning |
