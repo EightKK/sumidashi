@@ -88,8 +88,8 @@
       change: new
       resolves: [EV-001-0011]
       next:
-        - {when: 未着手, to: BF-03-S04}
-        - {when: 着手済み, to: BF-03-S05}
-    - {id: BF-03-S04, lane: AC-01, type: task, via: system, action: 製造指図を取り消す, function: F-009, writes: [E-003], change: new, resolves: [EV-001-0011], end: true}
+        - {when: 未着手, to: BF-03-S04, state: {entity: E-003, in: [承認待ち, 発行済]}}
+        - {when: 着手済み, to: BF-03-S05, state: {entity: E-003, in: [着手]}, rule: BR-001}
+    - {id: BF-03-S04, lane: AC-01, type: task, via: system, action: 製造指図を取り消す, function: F-009, writes: [E-003], transition: {entity: E-003, to: 取消}, change: new, resolves: [EV-001-0011], end: true}
     - {id: BF-03-S05, lane: AC-01, type: task, via: manual, action: 製造現場担当と中止を調整する, change: new, resolves: [EV-001-0011], next: [BF-03-S06], basis: proposed, rationale: 着手済みの扱いが未決（Q-004）のため、人の判断に委ねる。}
     - {id: BF-03-S06, lane: AC-02, type: task, via: manual, action: 作業を止めて仕掛品を保管する, change: new, resolves: [EV-001-0011], end: true, basis: proposed, rationale: 着手済みの扱いが未決（Q-004）のため、暫定の手順とする。}

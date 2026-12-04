@@ -21,9 +21,10 @@ try:
 except ImportError:  # pragma: no cover
     sys.exit("PyYAML is required: pip install pyyaml")
 
-VERSION = "1.1.0"
+VERSION = "1.3.0"
 SRC_RE = re.compile(r"^S-(\d{3,}|USER)$")
 EV_RE = re.compile(r"^EV-(\d{3,}|USER)-\d{4,}$")
+# validate.py (sumidashi-modeling) checks sources and evidence against the same sets: keep them identical.
 SRC_KIND = {"document", "spreadsheet", "slide", "code", "schema", "data", "requirement",
             "notes", "image", "diagram", "other"}
 TENSE = {"as-is", "to-be", "mixed", "unknown"}
@@ -49,6 +50,34 @@ def as_list(v):
     return [] if v is None else (v if isinstance(v, list) else [v])
 
 
+class UniqueKeyLoader(yaml.SafeLoader):
+    """yaml.safe_load that also notes every key written twice in one mapping, where safe_load
+    silently keeps the last value. Mirrors the class in validate.py: this script also runs on its own."""
+
+    def __init__(self, stream):
+        super().__init__(stream)
+        self.duplicates = []   # (key, line) of each repeated key
+
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for key_node, _ in node.value:
+            if isinstance(key_node, yaml.ScalarNode) and key_node.tag != "tag:yaml.org,2002:merge":
+                key = self.construct_object(key_node)
+                if key in seen:
+                    self.duplicates.append((key, key_node.start_mark.line + 1))
+                seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+def load_unique(fh):
+    """Parse one YAML document: (data, [(key, line) of the keys written twice])."""
+    loader = UniqueKeyLoader(fh)
+    try:
+        return loader.get_single_data(), loader.duplicates
+    finally:
+        loader.dispose()
+
+
 def short(v, n=40):
     s = str(v)
     return s if len(s) <= n else s[:n] + "…"
@@ -58,7 +87,8 @@ def project_root(root: Path):
     """Where source paths start: profile.yaml's source_root (relative to the workspace) when the
     workspace sits outside the project that holds the materials, else the folder that holds sumidashi/."""
     try:
-        prof = yaml.safe_load((root / "profile.yaml").read_text(encoding="utf-8")) or {}
+        with (root / "profile.yaml").open(encoding="utf-8") as fh:
+            prof = load_unique(fh)[0] or {}   # profile.yaml itself is checked by validate.py
     except (OSError, yaml.YAMLError):
         prof = {}
     sr = prof.get("source_root") if isinstance(prof, dict) else None
@@ -73,9 +103,10 @@ def file_hash(p: Path):
     return h.hexdigest()
 
 
-def source_fingerprint(project: Path, s):
-    """SHA-256 over a source's files (its path, or its members; a folder counts every file in it).
-    None when the source has no local file (the conversation, a URL) or a file is missing."""
+def source_files(project: Path, s):
+    """(files, missing) for a source: files = [(path relative to the project, Path)] over its path or members
+    (a folder counts every file in it); missing = the first path that does not exist, else None.
+    None when the source has no local file (the conversation, a URL)."""
     paths = as_list(s.get("members")) or as_list(s.get("path"))
     if not paths or any(not isinstance(p, str) or p == "conversation" or re.match(r"^[a-z]+://", p) for p in paths):
         return None
@@ -92,7 +123,19 @@ def source_fingerprint(project: Path, s):
             files += [(f.relative_to(project).as_posix(), f) for f in sorted(p.rglob("*"))
                       if f.is_file() and not any(part.startswith(".") for part in f.relative_to(p).parts)]
         else:
-            return {"missing": rel}
+            return files, rel
+    return files, None
+
+
+def source_fingerprint(project: Path, s):
+    """SHA-256 over a source's files (its path, or its members; a folder counts every file in it).
+    None when the source has no local file (the conversation, a URL) or a file is missing."""
+    found = source_files(project, s)
+    if found is None:
+        return None
+    files, missing = found
+    if missing:
+        return {"missing": missing}
     h = hashlib.sha256()
     for rel, p in sorted(files):
         h.update(f"{rel}\0{file_hash(p)}\n".encode("utf-8"))
@@ -121,10 +164,13 @@ def main():
     def load(p, label):
         try:
             with p.open(encoding="utf-8") as fh:
-                return yaml.safe_load(fh)
+                data, dups = load_unique(fh)
         except (yaml.YAMLError, OSError) as e:
             err(label, None, f"読めない: {str(e).splitlines()[0]}")
             return None
+        for key, line in dups:
+            err(label, None, f"キー「{short(key)}」が重複している（{line} 行目）")
+        return data
 
     def records(data, label, strs, lists=()):
         """The mapping elements of a list file, with fields of the wrong type reported and dropped."""
@@ -319,7 +365,9 @@ def main():
                 unrecorded.append(sid)
             elif old.get("sha256") != now["sha256"]:
                 warn("sources/index.yaml", sid, "記録した後に資料ファイルが変わった。読み直して根拠を訂正・追加し、"
-                                                "--record で記録し直す（モデル側の影響は validate.py が示す）")
+                                                "--record で記録し直す（モデル側の影響は validate.py が示す）"
+                                                + (f"。extract.py {sid} を再実行すると読み直す箇所と根拠が分かる"
+                                                   if (root / "sources" / "derived" / sid / "extract.yaml").exists() else ""))
         if unrecorded:
             warn("sources/_fingerprints.yaml", None, f"指紋を記録していない抽出済み資料 {len(unrecorded)} 件: {', '.join(unrecorded)}"
                                                     "（読み終えたら --record で記録する）")

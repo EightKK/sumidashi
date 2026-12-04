@@ -38,4 +38,4 @@
   ask: 着手済みの製造指図は、受注が取り消されても生産管理担当の判断で継続してよいですか
   severity: blocking
   status: open
-  affects: [F-009, PL-02]
+  affects: [BR-001, F-009, PL-02]

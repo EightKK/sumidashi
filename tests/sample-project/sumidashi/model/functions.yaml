@@ -6,16 +6,16 @@
   summary: 受注と在庫から品目ごとの所要量を求める。
   steps: [BF-01-S02]
   entities: {E-002: R, E-005: R}
-  inputs: [確定受注, 在庫数量, 引当済数量]
+  inputs: [確定受注, 良品で未引当の在庫数量]
   outputs: [品目ごとの所要量と不足数]
-  rules: [不足数は受注数量から（在庫数量－引当済数量）を引いた値とし、0未満は0とする。]
+  rules: [不足数は受注数量から良品で未引当の在庫数量を引いた値とし、0未満は0とする。]
   frequency: 受注連携のつど
   priority: must
   change: new
   basis: grounded
   refs: [EV-001-0001, EV-001-0005]
   status: draft
-- {id: F-002, name: 在庫引当, category: 生産計画, context: BC-01, type: screen, summary: 所要量と在庫を見比べ、充足する分を引き当てる。, actors: [AC-01], steps: [BF-01-S03, BF-01-S06], entities: {E-005: RU}, inputs: [所要量, 在庫数量], outputs: [引当済数量], priority: must, change: changed, basis: inferred, refs: [EV-001-0005], status: draft}
+- {id: F-002, name: 在庫引当, category: 生産計画, context: BC-01, type: screen, summary: 所要量と在庫を見比べ、充足する分を引き当てる。, actors: [AC-01], steps: [BF-01-S03, BF-01-S06], entities: {E-005: CR}, inputs: [所要量, 良品で未引当の在庫数量], outputs: [未引当から引当済への振替の計上], priority: must, change: changed, basis: inferred, refs: [EV-001-0005], status: draft}
 - id: F-003
   name: 製造指図発行
   category: 生産計画
@@ -69,4 +69,4 @@
   refs: [EV-001-0009, EV-001-0013]
   status: draft
 - {id: F-008, name: 取消対象抽出, category: 生産計画, context: BC-01, type: batch, summary: 取り消された受注をもとにする製造指図を抽出する。, steps: [BF-03-S02], entities: {E-002: R, E-003: R}, outputs: [取消候補の製造指図一覧], frequency: 受注取消の連携のつど, priority: must, change: new, basis: grounded, refs: [EV-001-0010], status: draft}
-- {id: F-009, name: 製造指図取消, category: 生産計画, context: BC-01, type: screen, summary: 着手状況を確かめて、未着手の製造指図を取り消す。, actors: [AC-01], steps: [BF-03-S03, BF-03-S04], entities: {E-003: RU}, rules: [着手済みの製造指図は取り消せない。], priority: must, change: new, basis: grounded, refs: [EV-001-0010], status: draft}
+- {id: F-009, name: 製造指図取消, category: 生産計画, context: BC-01, type: screen, summary: 着手状況を確かめて、未着手の製造指図を取り消す。, actors: [AC-01], steps: [BF-03-S03, BF-03-S04], entities: {E-003: RU}, rules: [BR-001], priority: must, change: new, basis: grounded, refs: [EV-001-0010], status: draft}

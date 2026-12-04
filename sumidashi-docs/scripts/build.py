@@ -4,7 +4,10 @@
 Usage: python build.py [SUMIDASHI_DIR] [--stage N] [--date YYYY-MM-DD] [--redact-quotes] [--share] [--link-sources]
 
 - Validates first, with validate.py (next to this file, or in the sumidashi-modeling skill beside
-  this one), up to --stage or else the last stage whose files exist. Any validation error: no build.
+  this one), up to --stage or else the last stage whose files all exist. Any validation error: no build.
+  Without --stage, a file of a later stage next to a missing one stops the build: add the missing
+  file, or pass --stage N for an intended partial build.
+- Renders the YAML exactly as validate.py loaded and type-checked it; nothing is read a second time.
 - Every page is static HTML and every diagram is static SVG drawn by diagrams.py, so the site
   reads, prints and searches (Ctrl+F) without JavaScript. site.js adds search, hover cards,
   filters, sorting, diagram zoom/pan/fullscreen and highlighting.
@@ -13,8 +16,10 @@ Usage: python build.py [SUMIDASHI_DIR] [--stage N] [--date YYYY-MM-DD] [--redact
   written to site.new/ and replaces site/ only after the link check passes; on failure site/ is
   left as it was and the failed output stays in site.new/ for a look.
 - Exit code 1 on validation errors, broken links, duplicate ids or (with --link-sources) missing source files.
-- --share: for a site that leaves the team. Withholds every quote and, for restricted sources and
-  the sources derived from them, everything but their IDs.
+- --share: for a site that leaves the team. Written to site-share/ (never over site/). Withholds
+  every quote and, for restricted sources and the sources derived from them, everything but their
+  IDs (sources and evidence views, search); no _lint files. Model text is not scrubbed: the build
+  warns which items rest only on restricted sources.
 - Deterministic: the same YAML and the same --date give byte-identical output.
 Requires PyYAML only. diagrams.py must sit next to this file.
 """
@@ -41,10 +46,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import diagrams as D  # noqa: E402
 
-VERSION = "3.1.0"
-VALIDATOR_MIN = (2, 1, 0)
-STAGE_OF = {"overview.yaml": 1, "glossary.yaml": 2, "concepts.yaml": 3, "domain.yaml": 4, "flows.yaml": 5,
-            "functions.yaml": 6, "ontology.yaml": 7, "cq.yaml": 7}
+VERSION = "3.3.0"
+VALIDATOR_MIN = (2, 3, 0)   # build reads profile, narrative and the model from the Validator
 STAGE_NAME = {1: "システム概要", 2: "用語集", 3: "概念データモデル", 4: "ドメインモデル", 5: "業務フロー", 6: "機能一覧", 7: "オントロジー"}
 PAGE_STAGE = {"glossary.html": 2, "data-model.html": 3, "domain-model.html": 4, "flows.html": 5, "changes.html": 5,
               "functions.html": 6, "ontology.html": 7}
@@ -74,12 +77,12 @@ PAGES = [(f, t) for _, ps in NAV for f, t in ps]
 GROUP_OF = {f: g for g, ps in NAV for f, _ in ps}
 
 ID_RE = re.compile(r"^(BF-\d{2,}-S\d{2,}|EV-(?:\d{3,}|USER)-\d{4,}|S-(?:\d{3,}|USER)|[QAC]-\d{3,}|"
-                   r"(?:PR|G|AC|XS|BC|CM|AG|PL|BF)-\d{2,}|(?:T|E|R|DE|F|OT|LT|AT|CQ)-\d{3,})$")
+                   r"(?:PR|G|AC|XS|BC|CM|AG|PL|BF)-\d{2,}|(?:T|E|R|DE|BR|F|OT|LT|AT|CQ)-\d{3,})$")
 PAGE_OF = {
     "PR": "index.html", "G": "index.html", "AC": "actors.html", "XS": "actors.html",
     "T": "glossary.html", "E": "data-model.html", "R": "data-model.html",
     "BC": "domain-model.html", "CM": "domain-model.html", "AG": "domain-model.html",
-    "DE": "domain-model.html", "PL": "domain-model.html", "BF": "flows.html", "STEP": "flows.html",
+    "DE": "domain-model.html", "PL": "domain-model.html", "BR": "domain-model.html", "BF": "flows.html", "STEP": "flows.html",
     "F": "functions.html", "OT": "ontology.html", "LT": "ontology.html", "AT": "ontology.html",
     "CQ": "ontology.html", "S": "sources.html", "EV": "sources.html",
     "Q": "issues.html", "A": "issues.html", "C": "issues.html",
@@ -87,7 +90,7 @@ PAGE_OF = {
 KIND_LABEL = {
     "problem": "課題", "goal": "目標", "actor": "アクター", "xs": "外部システム", "term": "用語",
     "entity": "エンティティ", "rel": "関連", "context": "コンテキスト", "cmap": "コンテキスト間の関係",
-    "agg": "集約", "event": "ドメインイベント", "policy": "ポリシー", "flow": "業務フロー",
+    "agg": "集約", "event": "ドメインイベント", "policy": "ポリシー", "rule": "業務ルール", "flow": "業務フロー",
     "step": "業務フローの手順", "function": "機能", "ot": "オブジェクト型", "lt": "リンク型",
     "at": "アクション型", "cq": "コンピテンシー質問", "question": "未決事項", "source": "根拠資料",
     "evidence": "根拠",
@@ -144,6 +147,12 @@ def as_list(v):
     return [] if v is None else (v if isinstance(v, list) else [v])
 
 
+def write_text(path, text):
+    """Path.write_text(newline=) needs Python 3.10; this works on 3.9 and always writes LF."""
+    with path.open("w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+
+
 def esc(v):
     return html.escape("" if v is None else str(v), quote=True)
 
@@ -163,9 +172,10 @@ def pct(a, b):
 class Site:
     def __init__(self, root: Path, args):
         self.root, self.args = root, args
-        self.final = root / "site"       # replaced only after the link check passes
-        self.out = root / "site.new"     # where this build writes
         self.share = bool(getattr(args, "share", False))
+        # a --share build has its own folder, so the internal and the shared site never overwrite each other
+        self.final = root / ("site-share" if self.share else "site")   # replaced only after the link check passes
+        self.out = root / (self.final.name + ".new")                    # where this build writes
         self.redact = bool(args.redact_quotes) or self.share
         self.stage = 7
         self.report = {}
@@ -176,14 +186,10 @@ class Site:
 
     # ================================================================ loading
     def y(self, rel, default=None):
-        name = rel.split("/")[-1]
-        if rel.startswith("model/") and STAGE_OF.get(name, 0) > self.stage:
-            return default   # a later stage than the one validated: left out of this build
-        p = self.root / rel
-        if not p.exists():
-            return default
-        with p.open(encoding="utf-8") as fh:
-            d = yaml.safe_load(fh)
+        """A file as validate.py loaded and type-checked it: the model files of the validated stages (later
+        ones are left out of this build), model/narrative.yaml and profile.yaml. Never read a second time,
+        so the site shows only what the validator saw."""
+        d = self.v.data.get(rel.split("/")[-1])
         return default if d is None else d
 
     def load(self):
@@ -195,23 +201,18 @@ class Site:
         d = self.y("model/domain.yaml", {}) or {}
         self.ctxs, self.cmap = as_list(d.get("contexts")), as_list(d.get("context_map"))
         self.aggs, self.events, self.policies = as_list(d.get("aggregates")), as_list(d.get("events")), as_list(d.get("policies"))
+        self.rules = as_list(d.get("rules"))
         self.flows = as_list(self.y("model/flows.yaml", []))
         self.fns = as_list(self.y("model/functions.yaml", []))
         o = self.y("model/ontology.yaml", {}) or {}
         self.ots, self.lts, self.ats = as_list(o.get("object_types")), as_list(o.get("link_types")), as_list(o.get("action_types"))
         self.cqs = as_list(self.y("model/cq.yaml", []))
         self.narr = (self.y("model/narrative.yaml", {}) or {}).get("pages", {}) or {}
-        self.questions = as_list(self.y("questions.yaml", []))
-        self.sources = as_list(self.y("sources/index.yaml", []))
-        self.evidence = defaultdict(list)
-        evdir = self.root / "evidence"
-        for p in sorted(evdir.glob("*.yaml")) if evdir.exists() else []:
-            if p.name.startswith("_"):
-                continue
-            with p.open(encoding="utf-8") as fh:
-                for r in as_list(yaml.safe_load(fh)):
-                    if isinstance(r, dict) and r.get("id"):
-                        self.evidence[r.get("source") or p.stem].append(r)
+        self.questions = list(self.v.questions)
+        self.sources = list(self.v.sources.values())
+        self.evidence = defaultdict(list)   # per source: evidence files by name, records in file order
+        for r in self.v.evidence.values():
+            self.evidence[r.get("source")].append(r)
         self.style = self.profile.get("style", "dearu")
         self.system = self.profile.get("system_name") or "システム"
 
@@ -232,6 +233,7 @@ class Site:
         reg("agg", self.aggs)
         reg("event", self.events)
         reg("policy", self.policies)
+        reg("rule", self.rules)
         reg("flow", self.flows)
         for fl in self.flows:
             reg("step", as_list(fl.get("steps")))
@@ -618,7 +620,7 @@ class Site:
         if PAGE_STAGE.get(fname, 0) > self.stage:
             body = (f'<p class="notice">この資料はまだ作っていない。いまの設計は{esc(STAGE_NAME.get(self.stage, ""))}'
                     f'（ステージ{self.stage}）まで進んでいる。</p>') + body
-        (self.out / fname).write_text(self.page(fname, body), encoding="utf-8", newline="\n")
+        write_text(self.out / fname, self.page(fname, body))
 
     # ================================================================ model -> diagram input
     def lane_kind(self, ln):
@@ -691,7 +693,7 @@ class Site:
                                 for q in assumed_b], "hero-asks"))
         rereview = as_list((self.report.get("evidence_changes") or {}).get("rereview"))
         if rereview:
-            side += (f'<p class="hero-k{" hero-k2" if side else ""}">根拠が変わった承認済みの項目（見直してほしい）</p>'
+            side += (f'<p class="hero-k{" hero-k2" if side else ""}">承認後に根拠や内容が変わった項目（見直してほしい）</p>'
                      f'<p>{self.refs(rereview, False)}</p>')
         side = side or '<p class="hero-k">いま決めてほしいこと</p><p class="none">要回答の事項はない。</p>'
         B.append(f'<div class="hero"><div class="hero-main"><p class="hero-k">目的</p>'
@@ -943,11 +945,22 @@ class Site:
                 by = t.get("by")
                 trs.append({"from": t.get("from"), "to": t.get("to"), "label": self.name_of(by) if prefix_of(by) else by})
             if trs:
-                states = '<h4 class="sub-h">状態の移り変わり</h4>' + self.figure(D.svg_states(as_list(e["states"]), trs, f'{e.get("name")}の状態遷移'),
-                                                                         "矢印のラベルは状態を変える機能や出来事。二重枠はそれ以上変わらない状態。")
+                sts, term = as_list(e["states"]), as_list(e.get("terminal"))
+                leaving = {t["from"] for t in trs if t.get("from") is not None and t.get("to") != t["from"]}
+                dead = [s for s in sts if s not in leaving and s not in term]
+                states = '<h4 class="sub-h">状態の移り変わり</h4>' + self.figure(
+                    D.svg_states(sts, trs, f'{e.get("name")}の状態遷移', term),
+                    "矢印のラベルは状態を変える機能や出来事。二重枠はそれ以上変わらない状態（終端）。破線の枠は、次の状態が定義されていない状態。")
+                if dead:
+                    states += f'<p class="notice">遷移が未定義: {esc("、".join(map(str, dead)))}</p>'
             else:
                 states = ('<h4 class="sub-h">状態</h4><p>' + self.words(e["states"]) + '</p>'
                           '<p class="notice">どの状態からどの状態へ移るか（状態遷移）は、まだ定義されていない。</p>')
+        rules = [r for r in self.rules if r.get("entity") == eid]
+        if rules:
+            states += '<h4 class="sub-h">業務ルール</h4><ul class="plain">' + "".join(
+                f'<li>{self.rule_ref(r["id"])}' + (f'<span class="muted small">禁じる遷移：{self.forbids_html(r, "、")}</span>' if r.get("forbids") else "")
+                + "</li>" for r in rules) + "</ul>"
         rels = [r for r in self.rels if eid in (r.get("from"), r.get("to"))]
         crud = {f["id"]: (f.get("entities") or {}).get(eid) for f in self.fns if (f.get("entities") or {}).get(eid)}
         use = ""
@@ -1008,19 +1021,28 @@ class Site:
             self.legend([("sw-cmd", "機能・操作"), ("sw-ev", "ドメインイベント"), ("sw-pol", "ポリシー"), ("sw-agg", "集約"), ("sw-ext", "外部システム"), ("sw-flow", "業務フロー")]))))
         cards = []
         for a in self.aggs:
-            inv = "".join(f'<li>{self.autolink(self.note(a["id"] + ".inv", i.get("statement")), None, a.get("context"))}{self.evrefs(i.get("refs"))}</li>'
-                          for i in as_list(a.get("invariants")) if isinstance(i, dict))
+            inv = "".join(self.invariant_html(a, i) for i in as_list(a.get("invariants")) if isinstance(i, dict))
             body = ((f'<p class="notice">境界はレビュー待ち。下の不変条件を守るため、このまとまりを一度に更新する。</p>' if a.get("review") == "required" else "")
                     + self.dl([("コンテキスト", self.ref(a.get("context"))), ("ルート", self.ref(a.get("root"))), ("メンバー", self.refs(a.get("members"), empty="ルートのみ"))])
                     + f'<h4 class="sub-h">不変条件（常に守るルール）</h4><ol class="inv">{inv}</ol>')
             aside = '<span class="badge review">境界レビュー待ち</span>' if a.get("review") == "required" else ""
             cards.append(self.card(a, esc(a.get("name")), body, "agg", aside))
         B.append(self.section("aggregates", "集約", '<div class="grid2">' + "".join(cards) + "</div>"))
+        if self.rules:
+            cards = []
+            for r in self.rules:
+                self.note(r["id"] + ".statement", r.get("statement"))
+                body = self.dl([("エンティティ", self.ref(r["entity"]) if r.get("entity") else ""),
+                                ("禁じる状態遷移", self.forbids_html(r)), ("コンテキスト", self.ref(r["context"]) if r.get("context") else "")])
+                cards.append(self.card(r, esc(r.get("statement")), body, "rule"))
+            B.append(self.section("rules", "業務ルール", '<div class="grid2">' + "".join(cards) + "</div>",
+                                  "集約の不変条件、業務フローの分岐、機能のルール、アクション型の事前条件が、同じ判断をこのIDで参照する。"
+                                  "各カードの使用箇所が、そのルールを適用している所。"))
         rows = []
         for e in self.events:
             self.note(e["id"] + ".name", e.get("name"))
             rows.append(([f'<span id="{esc(e["id"])}" class="cid">{esc(e["id"])}</span>', f'<b>{esc(e.get("name"))}</b>', self.ref(e.get("raised_by")),
-                          self.words(e.get("payload")), self.refs(e.get("consumers")), self.badge(e.get("basis"))], f'data-basis="{esc(e.get("basis"))}"'))
+                          self.words(e.get("payload")), self.refs(self.event_consumers(e)), self.badge(e.get("basis"))], f'data-basis="{esc(e.get("basis"))}"'))
         B.append(self.section("events", "ドメインイベント", self.table(["ID", "イベント", "発生元", "伝える内容", "受け手", "根拠"], rows)))
         cards = []
         for p in self.policies:
@@ -1030,6 +1052,41 @@ class Site:
             cards.append(self.card(p, esc(p.get("name")), body, "policy"))
         B.append(self.section("policies", "ポリシー（〜されたら〜する）", '<div class="grid2">' + "".join(cards) + "</div>"))
         self.write("domain-model.html", "".join(B))
+
+    def invariant_html(self, a, i):
+        """An invariant: its own statement, or the business rule it names."""
+        text = self.autolink(self.note(a["id"] + ".inv", i.get("statement")), None, a.get("context")) if i.get("statement") else ""
+        if i.get("rule"):
+            text = f'{self.ref(i["rule"], False)} {text}' if text else self.rule_ref(i["rule"])
+        return f'<li>{text}{self.evrefs(i.get("refs"))}</li>'
+
+    # a business rule has one card (domain-model.html); everywhere else its ID links there, shown with its statement
+    def rule_ref(self, rid):
+        """The rule's ID chip and its statement as text: a chip does not wrap, and statements are long."""
+        rid = rid.strip()
+        return f'{self.ref(rid, False)} <span>{self.autolink(self.items.get(rid, ("", {}))[1].get("statement"))}</span>'
+
+    def is_rule(self, v):
+        return isinstance(v, str) and self.items.get(v.strip(), ("",))[0] == "rule"
+
+    def rule_or_text(self, v, link_terms=True):
+        """An entry of a function's rules or an action type's preconditions: a rule ID or a sentence."""
+        if self.is_rule(v):
+            return self.rule_ref(v)
+        return self.autolink(v) if link_terms else esc(v)
+
+    def rule_plain(self, v):
+        """The same in plain text (CSV, diagram tooltips): 「BR-001 着手済みの製造指図は取り消せない。」."""
+        return f'{v.strip()} {self.items[v.strip()][1].get("statement")}' if self.is_rule(v) else str(v)
+
+    def forbids_html(self, r, sep="<br>"):
+        return sep.join(f'{esc("・".join(map(str, as_list(fb.get("from")))))} → {esc(fb.get("to"))}'
+                        for fb in as_list(r.get("forbids")) if isinstance(fb, dict))
+
+    def event_consumers(self, e):
+        """Policies derived from `when` first, then the other written consumers (BC, XS): the table agrees with the wiring."""
+        derived = [p["id"] for p in self.policies if p.get("when") == e["id"]]
+        return derived + [c for c in as_list(e.get("consumers")) if c not in derived]
 
     def event_ctx(self, e):
         rb = e.get("raised_by")
@@ -1129,7 +1186,17 @@ class Site:
                 self.note(s["id"] + ".description", s.get("description"))
                 nxt = []
                 for n in as_list(s.get("next")):
-                    nxt.append(f'{esc(n.get("when"))} → {self.ref(n.get("to"), False)}' if isinstance(n, dict) else f'→ {self.ref(n, False)}')
+                    if not isinstance(n, dict):
+                        nxt.append(f'→ {self.ref(n, False)}')
+                        continue
+                    cell = f'{esc(n.get("when"))} → {self.ref(n.get("to"), False)}'
+                    st = n.get("state")
+                    if isinstance(st, dict) and st.get("entity"):   # the branch is taken in these states
+                        cell += (f'<br><span class="small">{self.ref(st["entity"])}が'
+                                 f'<b>{esc("・".join(map(str, as_list(st.get("in")))))}</b></span>')
+                    if n.get("rule"):
+                        cell += f'<br><span class="small">{self.rule_ref(n["rule"])}</span>'
+                    nxt.append(cell)
                 if s.get("end"):
                     nxt.append('<span class="tag t-end">終了</span>')
                 data = ""
@@ -1139,6 +1206,9 @@ class Site:
                     data += '<div><span class="lbl">更新</span>' + self.refs(s["writes"]) + "</div>"
                 if s.get("event"):
                     data += f'<div><span class="lbl">イベント</span>{self.ref(s["event"])}</div>'
+                tr = s.get("transition")
+                if isinstance(tr, dict) and tr.get("entity"):
+                    data += f'<div><span class="lbl">状態</span>{self.ref(tr["entity"])}を<b>{esc(tr.get("to"))}</b>にする</div>'
                 basis = s.get("basis") or fl.get("basis")
                 rows.append(([f'<span class="cid" id="{esc(s["id"])}">{esc(s["id"])}</span>',
                               f'<b>{self.autolink(s.get("action"))}</b>' + (f'<p class="muted small">{self.autolink(s.get("description"))}</p>' if s.get("description") else "")
@@ -1188,7 +1258,8 @@ class Site:
                 fid = f["id"]
                 self.note(fid + ".summary", f.get("summary"))
                 for r in as_list(f.get("rules")):
-                    self.note(fid + ".rules", r)
+                    if not self.is_rule(r):
+                        self.note(fid + ".rules", r)
                 steps = "".join(f'<li>{self.ref(s["id"], False)}<span class="muted">{esc(self.flow_of[s["id"]].get("name"))}</span>　{esc(s.get("action"))}</li>'
                                 for s in self.fn_steps.get(fid, []))
                 left = (f'<h4 class="sub-h">使われる手順</h4><ul class="plain">{steps}</ul>' if steps
@@ -1199,7 +1270,7 @@ class Site:
                     left += '<h4 class="sub-h">出力</h4>' + self.ul([esc(x) for x in as_list(f.get("outputs"))], "io")
                 right = ""
                 if f.get("rules"):
-                    right += '<h4 class="sub-h">ルール</h4><ol class="rules">' + "".join(f"<li>{self.autolink(r)}</li>" for r in as_list(f.get("rules"))) + "</ol>"
+                    right += '<h4 class="sub-h">ルール</h4><ol class="rules">' + "".join(f"<li>{self.rule_or_text(r)}</li>" for r in as_list(f.get("rules"))) + "</ol>"
                 right += '<h4 class="sub-h">扱うデータ</h4><ul class="crud-list">' + "".join(f"<li>{self.crud(v)}{self.ref(e)}</li>" for e, v in (f.get("entities") or {}).items()) + "</ul>"
                 if f.get("external_systems"):
                     right += f'<h4 class="sub-h">外部システム</h4>{self.refs(f.get("external_systems"))}'
@@ -1227,7 +1298,7 @@ class Site:
             effs = [e for e in as_list(a.get("effects")) if isinstance(e, dict) and e]
             raised = [v for e in effs for k, v in e.items() if k == "raise"]
             sub = D.wrap("起こす：" + "・".join(self.name_of(r) for r in raised), 200, 11, 2) if raised else []
-            tip = "\n".join([f'{a["id"]} {a.get("name")}（{a.get("api_name")}）'] + [f"前提：{x}" for x in as_list(a.get("preconditions"))])
+            tip = "\n".join([f'{a["id"]} {a.get("name")}（{a.get("api_name")}）'] + [f"前提：{self.rule_plain(x)}" for x in as_list(a.get("preconditions"))])
             acts.append({"id": a["id"], "kicker": f'{a["id"]}・{a.get("function", "")}', "title": D.wrap(a.get("name"), 200, 13, 2),
                          "sub": sub, "cls": "n-at", "href": f'#{a["id"]}', "tip": tip})
             for who in as_list(a.get("actors")) or ["SYS"]:
@@ -1298,7 +1369,7 @@ class Site:
         cards = []
         for a in self.ats:
             body = self.dl([("api_name", f'<code>{esc(a.get("api_name"))}</code>'), ("機能", self.ref(a.get("function"))), ("実行者", self.refs(a.get("actors"), empty="システム")),
-                            ("パラメータ", self.words(a.get("parameters"))), ("事前条件", self.ul([esc(x) for x in as_list(a.get("preconditions"))], "plain")),
+                            ("パラメータ", self.words(a.get("parameters"))), ("事前条件", self.ul([self.rule_or_text(x, link_terms=False) for x in as_list(a.get("preconditions"))], "plain")),
                             ("効果", '<div class="effs">' + "".join(f"<div>{eff(e)}</div>" for e in as_list(a.get("effects"))) + "</div>")])
             cards.append(self.card(a, esc(a.get("name")), body, "at"))
         B.append(self.section("action-types", "アクション型", '<div class="grid2">' + "".join(cards) + "</div>"))
@@ -1311,10 +1382,7 @@ class Site:
                 a = q.get("answer") if isinstance(q.get("answer"), dict) else {}
                 if a:
                     self.note(q["id"] + ".answer.expected", a.get("expected"))
-                    ans += self.dl([("答えになる値", "、".join(self.prop_ref(p) for p in as_list(a.get("properties")))),
-                                    ("絞り込む条件", "<br>".join(f'{self.prop_ref(f.get("property"))}：{esc(f.get("condition"))}'
-                                                           for f in as_list(a.get("filters")) if isinstance(f, dict))),
-                                    ("期待する答え", esc(a.get("expected")) if a.get("expected") else "")])
+                    ans += self.cq_answer(a) + self.cq_cases(q)
             else:
                 ans = f'<p class="notice">いまのモデルでは答えられない。{esc(q.get("reason"))} {self.ref(q.get("question_ref")) if q.get("question_ref") else ""}</p>'
             items.append(f'<li class="cq{" no" if not q.get("answerable") else ""}" id="{esc(q["id"])}" data-basis="{esc(q.get("basis"))}">'
@@ -1323,6 +1391,74 @@ class Site:
         B.append(self.section("cq", "コンピテンシー質問", self.kpis([(len(self.cqs) - n_no, "答えられる質問", "", None), (n_no, "答えられない質問", "モデルの穴", None, "warn" if n_no else "")])
                               + '<ol class="cqs">' + "".join(items) + "</ol>", "利用者がデータに尋ねる質問と、それに答えるオブジェクトとリンクのたどり方。"))
         self.write("ontology.html", "".join(B))
+
+    def cq_answer(self, a):
+        """A competency question's answer in words: the values, how they are combined and per what, as of when,
+        narrowed how, and what a right answer looks like."""
+        agg = a.get("aggregate") or "list"
+        how = [] if agg == "list" else [{"count": "件数", "sum": "合計", "min": "最小値", "max": "最大値", "avg": "平均"}.get(agg, agg) + "を求める"]
+        if a.get("group_by"):
+            how.append(f'{self.cq_props(a.get("group_by"))}ごとに答える')
+        filters = [f'{self.prop_ref(f.get("property"))}：{esc(f.get("condition"))}'
+                   + (f' <span class="muted small">とる値</span>{self.words([self.cq_value(v) for v in as_list(f.get("values"))])}' if f.get("values") else "")
+                   for f in as_list(a.get("filters")) if isinstance(f, dict)]
+        return self.dl([("答えになる値", "、".join(self.prop_ref(p) for p in as_list(a.get("properties")))),
+                        ("求め方", "。".join(how)),
+                        ("時点", f'{self.prop_ref(a["at"])}が問う時点以前のものだけを数える' if a.get("at") else ""),
+                        ("絞り込む条件", "<br>".join(filters)),
+                        ("期待する答え", esc(a.get("expected")) if a.get("expected") else "")])
+
+    def cq_props(self, refs):
+        """OT-005.品目, OT-005.所有者 as the object type chip once and the property names after it."""
+        groups = []
+        for r in as_list(refs):
+            m = re.match(r"^(OT-\d{3,})\.(.+)$", str(r))
+            ot, name = (m.group(1), m.group(2)) if m else (None, str(r))
+            if groups and groups[-1][0] == ot:
+                groups[-1][1].append(name)
+            else:
+                groups.append((ot, [name]))
+        return "、".join((f"{self.ref(ot)}の" if ot else "") + "・".join(f"<b>{esc(n)}</b>" for n in names) for ot, names in groups)
+
+    def cq_cases(self, q):
+        """Each case of a competency question as a small table: the objects it gives, the answer it expects, and
+        whether the validator got that answer from them (合格 / 不合格) or could not compute it (手で確かめる, with why)."""
+        results = as_list((self.report.get("cq_cases") or {}).get(q["id"]))
+        out = []
+        for i, c in enumerate([c for c in as_list(q.get("cases")) if isinstance(c, dict)]):
+            r = results[i] if i < len(results) and isinstance(results[i], dict) else {}
+            given = [g for g in as_list(c.get("given")) if isinstance(g, dict)]
+            cols = []
+            for g in given:
+                cols += [k for k in (g.get("values") or {}) if k not in cols]
+            rows = [[self.ref(g.get("type"))] + [esc(self.cq_value((g.get("values") or {})[k])) if k in (g.get("values") or {})
+                                                 else '<span class="none">―</span>' for k in cols] for g in given]
+            data = self.table(["型"] + [esc(k) for k in cols], rows, "cq-given", sortable=False) if given else '<span class="none">なし</span>'
+            if r.get("result") == "pass":
+                verdict = '<span class="badge s-reviewed cq-pass">合格</span>'
+            elif r.get("result") == "fail":
+                verdict = f'<span class="badge s-retired cq-fail">不合格</span> 与えたデータからは {esc(self.cq_value(r.get("computed")) or "該当なし")}'
+            else:
+                verdict = '<span class="tag cq-manual">手で確かめる</span>' + (f' <span class="muted small">{esc(r["reason"])}</span>' if r.get("reason") else "")
+            out.append(f'<div class="cq-case"><h4 class="sub-h">確かめる例：{esc(c.get("name"))}</h4>'
+                       + self.dl([("問う時点", esc(self.cq_value(c.get("at")))), ("与えるデータ", data),
+                                  ("期待する答え", esc(self.cq_value(c.get("expected")))), ("判定", verdict)]) + "</div>")
+        return "".join(out)
+
+    @staticmethod
+    def cq_value(v):
+        """A value of a case as written: whole numbers without .0, dates and times in ISO form, lists joined."""
+        if isinstance(v, list):
+            return "、".join(Site.cq_value(x) for x in v)
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        if isinstance(v, float) and v.is_integer():
+            return str(int(v))
+        if isinstance(v, dt.datetime):
+            return v.isoformat(timespec="seconds" if v.second else "minutes")
+        if isinstance(v, dt.date):
+            return v.isoformat()
+        return "" if v is None else str(v)
 
     def p_traceability(self):
         B = []
@@ -1400,7 +1536,7 @@ class Site:
                             (st[("open", "expected")], "未決（想定内）", "後で決めてよい", "#open"),
                             (sum(v for (s, _), v in st.items() if s == "assumed"), "仮定で進行", "前提として扱う", "#assumed"),
                             (sum(v for (s, _), v in st.items() if s in ("answered", "closed")), "回答済み", "", "#answered")]))
-        model_text = {iid: json.dumps(it, ensure_ascii=False) for iid, (k, it) in self.items.items() if k not in ("evidence", "source", "question")}
+        model_text = {iid: json.dumps(it, ensure_ascii=False, default=str) for iid, (k, it) in self.items.items() if k not in ("evidence", "source", "question")}
         pending = {q["id"]: todo for q in qs if (todo := self.not_applied(q))}
 
         def qcard(q):
@@ -1444,12 +1580,26 @@ class Site:
         ch = self.report.get("evidence_changes") or {}
         changed = ""
         if ch:
-            changed = (f'<h3>根拠が変わって見直す項目</h3><p>前回の承認のあと、根拠が追加 {len(as_list(ch.get("added")))}件・'
-                       f'訂正 {len(as_list(ch.get("changed")))}件・削除 {len(as_list(ch.get("removed")))}件変わった。</p>'
-                       + self.dl([("承認済みのまま見直しが必要", self.refs(ch.get("rereview"), empty="なし")),
-                                  ("訂正・削除された根拠を引く項目", self.refs(ch.get("affected"), False, empty="なし")),
-                                  ("根拠が追加された資料を引く項目", self.refs(ch.get("affected_by_source"), False, empty="なし")),
-                                  ("変わった根拠", self.evrefs(as_list(ch.get("changed")) + as_list(ch.get("added"))))]))
+            detail = ch.get("rereview_detail") if isinstance(ch.get("rereview_detail"), dict) else {}
+
+            def why(i):
+                """What changed in a reviewed item since the user approved it (validate.py compares it with its own record)."""
+                d = detail.get(i) if isinstance(detail.get(i), dict) else {}
+                parts = [p for p in (
+                    f'根拠 {self.evrefs(as_list(d.get("evidence")))} が訂正・削除された' if d.get("evidence") else "",
+                    f'根拠が追加された資料 {self.refs(d.get("sources"), False)}' if d.get("sources") else "",
+                    f'手順 {self.refs(d.get("steps"), False)} が変わった' if d.get("steps") else "",
+                    "項目 " + "・".join(f"<code>{esc(f)}</code>" for f in as_list(d.get("fields"))) + " が変わった" if d.get("fields") else "") if p]
+                return self.ref(i) + ("：" + "、".join(parts) if parts else "")
+            n = [len(as_list(ch.get(k))) for k in ("added", "changed", "removed")]
+            rows = [("承認済みのまま見直しが必要", self.ul([why(i) for i in as_list(ch.get("rereview"))]) or '<span class="none">なし</span>')]
+            if any(n):
+                rows += [("訂正・削除された根拠を引く項目", self.refs(ch.get("affected"), False, empty="なし")),
+                         ("根拠が追加された資料を引く項目", self.refs(ch.get("affected_by_source"), False, empty="なし")),
+                         ("変わった根拠", self.evrefs(as_list(ch.get("changed")) + as_list(ch.get("added"))))]
+            changed = ('<h3>承認後に変わって見直す項目</h3>'
+                       + (f'<p>前回の承認のあと、根拠が追加 {n[0]}件・訂正 {n[1]}件・削除 {n[2]}件変わった。</p>' if any(n) else "")
+                       + self.dl(rows))
         if pending:
             changed += '<h3>回答の反映待ち</h3>' + self.ul([f'{self.ref(qid)}：{self.refs(todo, False)}' for qid, todo in sorted(pending.items())])
         inner = (changed + '<h3>境界の確認が必要な集約</h3>' + (self.ul([self.ref(a["id"]) + f'　不変条件 {len(as_list(a.get("invariants")))}件' for a in aggs]) or '<p class="none">なし</p>')
@@ -1475,11 +1625,12 @@ class Site:
 
     def p_sources(self):
         B = []
-        all_ev = [r for rs in self.evidence.values() for r in rs]
-        kc = Counter(s.get("kind") for s in self.sources)
+        all_ev = [r for rs in self.evidence.values() for r in rs if not self.secret(r.get("id"))]
+        shown_src = [s for s in self.sources if not self.secret(s.get("id"))]
+        kc = Counter(s.get("kind") for s in shown_src)
         tc = Counter(r.get("tense") for r in all_ev)
         ec = Counter(r.get("kind") for r in all_ev)
-        B.append(self.kpis([(len(self.sources), "資料", f'抽出済み {sum(1 for s in self.sources if s.get("status") == "extracted")}', "#inventory"),
+        B.append(self.kpis([(len(self.sources), "資料", f'抽出済み {sum(1 for s in shown_src if s.get("status") == "extracted")}', "#inventory"),
                             (len(all_ev), "根拠の記録", f'推定 {sum(1 for r in all_ev if r.get("confidence") == "inferred")}', "#evidence")]))
         bars = '<div class="panels3">'
         for title, counter, labels in (("資料の種類", kc, L["skind"]), ("記録の時制", tc, L["tense"]), ("記録の種類", ec, L["evkind"])):
@@ -1488,23 +1639,27 @@ class Site:
                 f'<li><span class="hb-l">{esc(labels.get(k, k))}</span><span class="hb"><span style="width:{v * 100 / mx:.0f}%"></span></span><b>{v}</b></li>'
                 for k, v in sorted(counter.items(), key=lambda x: (-x[1], str(x[0])))) + "</ul></div>"
         B.append(bars + "</div>")
+        head = ["ID", "パス", "種類", "時制", "権威", "日付", "概要", "状態", "記録"]
         rows = []
         for s in self.sources:
             secret = self.secret(s.get("id"))
-            path = "（非公開）" if secret else esc(s.get("path"))
+            path = esc(s.get("path"))
             href = self.source_href(s)
             if href:
                 path = f'<a href="{esc(href)}">{path}</a>'
             rel_txt = "".join(f'<div class="muted small">{lbl} {self.ref(s[k], False)}</div>'
                               for k, lbl in (("derived_from", "派生元"), ("version_of", "版違い"), ("superseded_by", "新版")) if s.get(k))
             n = len(self.evidence.get(s.get("id"), []))
-            rows.append([f'<span class="cid" id="{esc(s.get("id"))}">{esc(s.get("id"))}</span>', path + rel_txt, self.tag("skind", s.get("kind")),
-                         self.tag("tense", s.get("tense")), esc(s.get("authority")), esc(s.get("dated") or "―"),
-                         "（非公開）" if secret else esc(s.get("summary")),
-                         esc({"extracted": "抽出済み", "skipped": "対象外", "pending": "未抽出"}.get(s.get("status"), s.get("status")))
-                         + (f'<div class="muted small">{esc(s.get("skip_reason"))}</div>' if s.get("skip_reason") else ""),
-                         f'<a href="#ev-{esc(s.get("id"))}">{n}</a>' if n else "0"])
-        B.append(self.section("inventory", "資料一覧", self.table(["ID", "パス", "種類", "時制", "権威", "日付", "概要", "状態", "記録"], rows)
+            cells = dict(zip(head, [
+                f'<span class="cid" id="{esc(s.get("id"))}">{esc(s.get("id"))}</span>', path + rel_txt, self.tag("skind", s.get("kind")),
+                self.tag("tense", s.get("tense")), esc(s.get("authority")), esc(s.get("dated") or "―"), esc(s.get("summary")),
+                esc({"extracted": "抽出済み", "skipped": "対象外", "pending": "未抽出"}.get(s.get("status"), s.get("status")))
+                + (f'<div class="muted small">{esc(s.get("skip_reason"))}</div>' if s.get("skip_reason") else ""),
+                f'<a href="#ev-{esc(s.get("id"))}">{n}</a>' if n else "0"]))
+            if secret:   # one allow-list: a restricted source in a --share build shows its ID and nothing else
+                cells = {k: (v if k == "ID" else "（非公開）" if k == "パス" else "―") for k, v in cells.items()}
+            rows.append([cells[k] for k in head])
+        B.append(self.section("inventory", "資料一覧", self.table(head, rows)
                               + '<p class="muted small">資料と記録の YAML は sumidashi/sources/ と sumidashi/evidence/ にある。</p>'))
         parts = ['<div class="toolbar"><input type="search" class="filter" data-filter-target="#evidence-all" placeholder="根拠の記録を絞り込む" aria-label="根拠の記録を絞り込む"></div><div id="evidence-all">']
         for s in self.sources:
@@ -1515,15 +1670,19 @@ class Site:
             hide = self.redact or sid in self.restricted
             secret = self.secret(sid)
             rows = []
+            ehead = ["ID", "種類", "内容", "場所", "時制", "確度", "使われている設計項目"]
             for r in recs:
                 q = "（非公開）" if hide and r.get("quote") else (f'<q>{esc(r.get("quote"))}</q>' if r.get("quote") else "")
-                text = "（非公開）" if secret else esc(r.get("statement")) + (f'<div class="muted small">{q}</div>' if q else "")
-                rows.append([f'<span id="{esc(r.get("id"))}" class="cid">{esc(r.get("id"))}</span>', esc(L["evkind"].get(r.get("kind"), r.get("kind"))),
-                             text, "―" if secret else esc(r.get("locator")),
-                             self.tag("tense", r.get("tense")), esc(L["basis"].get(r.get("confidence"), r.get("confidence"))),
-                             self.refs(sorted(self.back.get(r.get("id"), ())), False, empty="―")])
+                cells = dict(zip(ehead, [
+                    f'<span id="{esc(r.get("id"))}" class="cid">{esc(r.get("id"))}</span>', esc(L["evkind"].get(r.get("kind"), r.get("kind"))),
+                    esc(r.get("statement")) + (f'<div class="muted small">{q}</div>' if q else ""), esc(r.get("locator")),
+                    self.tag("tense", r.get("tense")), esc(L["basis"].get(r.get("confidence"), r.get("confidence"))),
+                    self.refs(sorted(self.back.get(r.get("id"), ())), False, empty="―")]))
+                if secret:   # same allow-list as the inventory: ID only
+                    cells = {k: (v if k == "ID" else "（非公開）" if k == "内容" else "―") for k, v in cells.items()}
+                rows.append([cells[k] for k in ehead])
             parts.append(f'<div class="ev-src" id="ev-{esc(sid)}"><h3>{self.ref(sid, False)} {"（非公開）" if secret else esc(s.get("path"))}</h3>'
-                         + self.table(["ID", "種類", "内容", "場所", "時制", "確度", "使われている設計項目"], rows, "evidence") + "</div>")
+                         + self.table(ehead, rows, "evidence") + "</div>")
         parts.append("</div>")
         B.append(self.section("evidence", "根拠の記録", "".join(parts)))
         self.write("sources.html", "".join(B))
@@ -1554,7 +1713,7 @@ class Site:
         data = {"docs": docs, "dgcss": D.DIAGRAM_CSS}
         js = "window.SUMIDASHI = " + json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + ";\n"
         js = js.replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
-        (self.out / "assets" / "data.js").write_text(js, encoding="utf-8", newline="\n")
+        write_text(self.out / "assets" / "data.js", js)
 
     def exports(self):
         ex = self.out / "exports"
@@ -1567,13 +1726,32 @@ class Site:
             w.writerow([f.get("id"), f.get("name"), f.get("category"), f.get("context"), L["ftype"].get(f.get("type"), f.get("type")),
                         f.get("summary"), " ".join(as_list(f.get("actors"))), " ".join(as_list(f.get("steps"))),
                         " ".join(f"{k}:{v}" for k, v in (f.get("entities") or {}).items()), "／".join(as_list(f.get("inputs"))),
-                        "／".join(as_list(f.get("outputs"))), "／".join(as_list(f.get("rules"))), " ".join(as_list(f.get("external_systems"))),
+                        "／".join(as_list(f.get("outputs"))), "／".join(self.rule_plain(r) for r in as_list(f.get("rules"))), " ".join(as_list(f.get("external_systems"))),
                         L["priority"].get(f.get("priority"), f.get("priority")), L["change"].get(f.get("change"), f.get("change")),
                         L["basis"].get(f.get("basis"), f.get("basis")), L["status"].get(f.get("status"), f.get("status"))])
         # UTF-8 with BOM so that Excel opens Japanese correctly.
         (ex / "functions.csv").write_bytes(("\ufeff" + buf.getvalue()).encode("utf-8"))
         onto = {"object_types": self.ots, "link_types": self.lts, "action_types": self.ats}
-        (ex / "ontology.json").write_text(json.dumps(onto, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+        write_text(ex / "ontology.json", json.dumps(onto, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+
+    def restricted_only(self):
+        """Design items (and questions) whose cited evidence comes only from restricted sources."""
+        out = []
+        for iid, (kind, it) in self.items.items():
+            if kind in ("source", "evidence"):
+                continue
+            ev = [e for k in ("refs", "as_is_refs", "evidence", "answer_evidence") for e in as_list(it.get(k))
+                  if isinstance(e, str) and self.items.get(e, ("",))[0] == "evidence"]
+            if ev and all(self.source_of(e) in self.restricted for e in ev):
+                out.append(iid)
+        return sorted(out)
+
+    def warn_restricted_text(self):
+        """Model text is not scrubbed; tell the user which items to read before the site leaves the team."""
+        ids = self.restricted_only()
+        if ids:
+            more = f" ほか{len(ids) - 12}件" if len(ids) > 12 else ""
+            print(f"WARN  制限付き資料だけを根拠にする項目 {len(ids)}件: {' '.join(ids[:12])}{more}。説明文は伏せていない。共有する前に書き方を確かめる")
 
     # ================================================================ lint
     def collect_model_texts(self):
@@ -1615,14 +1793,16 @@ class Site:
                 hits.append(f"{where}: [文体の混在（である調の指定）] {text[:40]}…")
             if self.style == "desumasu" and re.search(r"(である|だ)。", text):
                 hits.append(f"{where}: [文体の混在（です・ます調の指定）] {text[:40]}…")
-        (self.out / "_lint.txt").write_text(f"# sumidashi lint ({len(hits)} hits). Triage each hit: rewrite the sentence, or note why the rule misfires.\n"
-                                            + "\n".join(hits) + "\n", encoding="utf-8", newline="\n")
-        (self.out / "_lint_text.md").write_text("\n\n".join(f"<!-- {w} -->\n{t}" for w, t in texts) + "\n", encoding="utf-8", newline="\n")
+        if not self.share:   # both files hold the model's full text: never in a build that leaves the team
+            write_text(self.out / "_lint.txt", f"# sumidashi lint ({len(hits)} hits). Triage each hit: rewrite the sentence, or note why the rule misfires.\n"
+                       + "\n".join(hits) + "\n")
+            write_text(self.out / "_lint_text.md", "\n\n".join(f"<!-- {w} -->\n{t}" for w, t in texts) + "\n")
         return len(hits)
 
     # ================================================================ link check
     def link_check(self):
         anchors, problems = {}, []
+        page_names = {f for f, _ in PAGES}   # a href to one of these is a generated page; any other is a source link
         for f, _ in PAGES:
             s = (self.out / f).read_text(encoding="utf-8")
             ids = re.findall(r'\sid="([^"]+)"', s)
@@ -1638,7 +1818,7 @@ class Site:
                 page, _, frag = href.partition("#")
                 page = page or f
                 if page not in anchors:
-                    if self.args.link_sources and not page.endswith(".html"):
+                    if self.args.link_sources and page not in page_names:
                         # a link to a source file or folder, written for the final site/ folder
                         if not os.path.exists(os.path.normpath(os.path.join(self.final.resolve(), page))):
                             problems.append(f"{f}: 資料ファイルがない: {href}")
@@ -1653,13 +1833,24 @@ class Site:
 
     # ================================================================ main
     def validate(self):
-        """Run validate.py on the model first: a site built from a model with errors spreads broken links."""
+        """Run validate.py on the model first: a site built from a model with errors spreads broken links.
+        The site is then built from what the validator loaded (self.v), never from a second read of the YAML."""
         V = load_validator()
         self.stage = self.args.stage or V.highest_stage(self.root)
+        mdir = self.root / "model"
+        ahead = [n for st, n in V.STAGE_FILES if st > self.stage and (mdir / n).exists()]
+        if ahead and not self.args.stage:
+            # a later stage's file next to a missing one: more likely a lost file than a model at an earlier stage
+            last = max(st for st, n in V.STAGE_FILES if n in ahead)
+            missing = [f"model/{n}" for st, n in V.STAGE_FILES if st <= last and not (mdir / n).exists()]
+            partial = f"か、ステージ{self.stage}までのビルドのつもりなら --stage {self.stage} を付けて実行する" if self.stage else ""
+            print(f"ステージ{self.stage + 1}以降のファイル（{'、'.join(ahead)}）があるのに {'、'.join(missing)} がない。"
+                  f"ないファイルを足す{partial}（ビルドしない。site/ は前回のまま）")
+            return False
         if not self.stage:
             print(f"{self.root / 'model' / 'overview.yaml'} がない。sumidashi-modeling でモデルを作ってからビルドする")
             return False
-        v = V.Validator(self.root, self.stage)
+        v = self.v = V.Validator(self.root, self.stage)
         v.run()
         v.write_report()
         self.report = v.report()
@@ -1690,41 +1881,52 @@ class Site:
         (self.out / "assets").mkdir(parents=True)
         for name in ("site.css", "site.js"):
             shutil.copyfile(assets / name, self.out / "assets" / name)
-        (self.out / "assets" / "diagrams.css").write_text(D.DIAGRAM_CSS.lstrip(), encoding="utf-8", newline="\n")
+        write_text(self.out / "assets" / "diagrams.css", D.DIAGRAM_CSS.lstrip())
         for fn in (self.p_index, self.p_actors, self.p_changes, self.p_glossary, self.p_data_model, self.p_domain,
                    self.p_flows, self.p_functions, self.p_ontology, self.p_traceability, self.p_issues, self.p_sources):
             fn()
         self.data_js()
         self.exports()
         n_lint = self.run_lint()
+        name = self.final.name
+        if self.share:
+            self.warn_restricted_text()
         problems = self.link_check()
         for p in problems:
             print(f"LINK  {p}")
         if problems:
-            print(f"link problems {len(problems)}: site/ は前回のまま。今回の出力は {self.out} にある")
+            print(f"link problems {len(problems)}: {name}/ は前回のまま。今回の出力は {self.out} にある")
             return 1
         try:   # swap in the checked output
-            old = self.root / "site.old"
+            old = self.root / (name + ".old")
             if old.exists():
                 shutil.rmtree(old)
-            if self.final.exists():
+            moved = self.final.exists()
+            if moved:
                 self.final.rename(old)
-            self.out.rename(self.final)
+            try:
+                self.out.rename(self.final)
+            except OSError:
+                if moved:   # put the previous site back where it was
+                    old.rename(self.final)
+                raise
             shutil.rmtree(old, ignore_errors=True)
         except OSError as e:
-            print(f"site/ を置き換えられない（{e}）。開いているプログラムを閉じて再実行する。今回の出力は {self.out} にある")
+            print(f"{name}/ を置き換えられない（{e}）。前回の {name}/ はそのまま。開いているプログラムを閉じて再実行する。今回の出力は {self.out} にある")
             return 1
-        print(f"built {self.final} ({len(PAGES)} pages, stage {self.stage}); lint hits {n_lint} -> site/_lint.txt; link problems 0")
+        print(f"built {self.final} ({len(PAGES)} pages, stage {self.stage}); lint hits {n_lint}"
+              + ("" if self.share else " -> site/_lint.txt") + "; link problems 0")
         return 0
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("root", nargs="?", default="sumidashi")
-    ap.add_argument("--stage", type=int, choices=range(1, 8), help="validate and build up to this stage (default: the last stage whose files exist)")
+    ap.add_argument("--stage", type=int, choices=range(1, 8), help="validate and build up to this stage (default: the last stage whose files all exist; "
+                    "refused when a later stage's file exists while one before it is missing)")
     ap.add_argument("--date", help="date shown in the header (YYYY-MM-DD)")
     ap.add_argument("--redact-quotes", action="store_true", help="leave evidence quotes out of the HTML")
-    ap.add_argument("--share", action="store_true", help="for a site that leaves the team: no quotes, restricted sources by ID only")
+    ap.add_argument("--share", action="store_true", help="for a site that leaves the team: written to site-share/, no quotes, restricted sources by ID only")
     ap.add_argument("--link-sources", action="store_true", help="link source paths to the raw files (relative to the project root)")
     for stream in (sys.stdout, sys.stderr):
         try:
