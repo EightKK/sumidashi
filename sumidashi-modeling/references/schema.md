@@ -41,6 +41,7 @@ Conventions:
 | `AG` | aggregate | `^AG-\d{2,}$` | 4 |
 | `DE` | domain event | `^DE-\d{3,}$` | 4 |
 | `PL` | policy | `^PL-\d{2,}$` | 4 |
+| `BR` | business rule | `^BR-\d{3,}$` | 4 |
 | `BF` | business flow | `^BF-\d{2,}$` | 5 |
 | step | flow step | `^BF-\d{2,}-S\d{2,}$` | 5 |
 | `F` | function | `^F-\d{3,}$` | 6 |
@@ -250,17 +251,27 @@ aggregates:
     members: [E-006]          # O; entities besides the root
     invariants:               # R, non-empty
       - {statement: ..., refs: [EV-...]}   # refs O when the aggregate is proposed
+      - {rule: BR-001}                     # or a business rule, by ID
     review: required          # required | done
     ...common
 events:
   - {id: DE-004, name: 製造指図が発行された, raised_by: AG-01, payload: [..], consumers: [PL-01, BC-02], ...common}
 policies:
   - {id: PL-01, name: ..., when: DE-004, then: ..., action: F-020, context: BC-02, ...common}
+rules:                        # O: business rules that several places apply
+  - id: BR-001
+    statement: 着手済みの製造指図は取り消せない。   # R, one sentence ending in 。
+    entity: E-005             # C: required with forbids; the entity whose states the rule is about
+    forbids:                  # O: state changes the rule rules out
+      - {from: [着手, 完了], to: 取消}   # from: a state or a list; from and to must be in the entity's states
+    context: BC-01            # O
+    ...common
 ```
 
 - `classification`: `core` `supporting` `generic`.
 - `relation`: `customer-supplier` `conformist` `anticorruption-layer` `shared-kernel` `published-language` `partnership`.
 - `raised_by`: `ID(AG)`, a flow step ID, or `ID(F)`. `consumers`: `[ID(PL) | ID(BC) | ID(XS)]`; the policies in it and the policies whose `when` is this event must be the same set (without `consumers`, the site derives the policies from `when`; the event table shows both, once each). `action`: `ID(F)` or `ID(AT)` (O).
+- `rules`: a judgement that more than one place makes (取消できるか、品質保留中か、出荷許可済みか、承認済みか) is written once here and cited by ID, not restated: from an aggregate's `invariants` (`{rule: BR-xxx}`), a decision branch (`rule`), a function's `rules` and an action type's `preconditions`. Each card on the site lists those places. A transition in `forbids` must not be in the entity's `transitions` (the state model would allow what the rule forbids). A rule nothing cites is a warning.
 
 ### `model/flows.yaml` (stage 5) — list of flows
 
@@ -308,6 +319,24 @@ policies:
 
 `next` is either a list of step IDs or a list of `{when, to}`; a `decision` step uses `{when, to}` with at least two branches. Every step is reachable from `start` and can reach a step with `end: true`; a send-back loop is fine as long as one of its branches leaves it. `as_is_refs` (of steps and of `removed_steps`) cite evidence whose `tense` is `as-is` or `mixed`: `to-be` is an error, `unknown` a warning.
 
+Steps that branch on an entity's state and change it (from a flow 受注取消に伴う製造指図の取消):
+
+```yaml
+    - id: BF-04-S02
+      type: decision
+      action: 着手状況を確認する
+      reads: [E-005]
+      next:                       # state O: the entity is in one of these states on this branch; rule O: ID(BR)
+        - {when: 未着手, to: BF-04-S03, state: {entity: E-005, in: [発行済]}}
+        - {when: 着手済み, to: BF-04-S04, state: {entity: E-005, in: [着手]}, rule: BR-001}
+    - id: BF-04-S03
+      action: 製造指図を取り消す
+      writes: [E-005]
+      transition: {entity: E-005, to: 取消}   # O: the state this step moves the entity to; the entity must be in writes
+```
+
+A branch with `state` says which states of the entity lead down it; the step should read the entity (warning). From each such branch the validator follows `next` to the first steps with a `transition` of that entity, stopping early at a step whose own branches test the entity's state again. Every change from a branch state to the transition's `to` must be in the entity's `transitions` (once it has any), and no rule may forbid it; otherwise it is an error naming the branch, the step, and the rule with its statement. The same works for any state a flow branches on: 品質保留 of a lot, 出荷許可 of a shipment, 承認 of an order.
+
 ### `model/functions.yaml` (stage 6) — list
 
 | Field | | |
@@ -326,7 +355,7 @@ policies:
 | `goals` | C | `[ID(G)]`; required when `basis: proposed` |
 | `inputs` | O | `[text]`: what the function takes (画面の入力項目、受け取るデータ) |
 | `outputs` | O | `[text]`: what it produces (帳票、更新結果、送るデータ) |
-| `rules` | O | `[text]`: business rules it applies, one sentence each ending in 。 |
+| `rules` | O | `[text \| ID(BR)]`: business rules it applies, one sentence each ending in 。, or the ID of a rule in `domain.yaml` |
 | `frequency` | O | how often it runs or is used |
 | `priority` | R | `must` `should` `could` |
 | `change` | R | `new` `changed` `kept` |
@@ -358,7 +387,7 @@ action_types:
     function: F-015               # R
     actors: [AC-02]
     parameters: [品目, 指図数量, 納期]
-    preconditions: [..]
+    preconditions: [..]           # O: [text | ID(BR)]
     effects: [{create: OT-005}, {raise: DE-004}]   # keys: create | modify | delete | raise
     ...common
 ```
@@ -432,6 +461,7 @@ Errors (exit 1):
 - Glossary: `reading` not hiragana; same `term` twice without distinct `qualifier`s; alias equal to another entry's term.
 - Entity `name` differs from its term; `event` without `occurs_at` in its attributes or without a relationship to a `resource`; transition state not in `states`; `terminal` state not in `states` or with an outgoing transition; a policy listed in an event's `consumers` whose `when` is another event; an event with `consumers` that omits a policy whose `when` is that event.
 - Entity in zero or several contexts (from stage 4); aggregate without invariants.
+- Rules: rule without `statement`, or one not ending in 。; invariant with neither `statement` nor `rule`; `forbids` without `entity`, or naming a state not in the entity's `states`; a forbidden transition that the entity's `transitions` has; an unknown `ID(BR)` in an invariant, a branch `rule`, a function's `rules` or an action type's `preconditions`; branch `state` whose entity is unknown or whose `in` is not in its `states`; step `transition` whose `to` is not in the entity's `states` or whose entity is not in the step's `writes`; a path from a branch `state` to a `transition` that a rule forbids or that the entity's `transitions` lack (see `flows.yaml`).
 - Flow: `start` missing; step lane not in `lanes`; `next` target outside the flow; step unreachable from `start`; no step with `end: true`; step that cannot reach any `end: true` step; step with neither `next` nor `end: true`; step with both; decision with fewer than two branches; AC-lane step without `via`; system step without `function` (from stage 6); `as_is_refs` citing `to-be` evidence.
 - Function: no steps and not `supporting`; `supporting` without reason; `steps` and step `function` disagree; `entities` missing an entity its steps read or write; `proposed` without `goals`. Warning: an entity that no function creates (C).
 - Ontology: object type without `entity`; link type without `relationship` or not matching its direction or `cardinality`; `api_name` format or uniqueness; enum without `values`; reference without `target`; `from_states` values differ from entity states; competency question path not connected; `answer` without `properties`, or with a property that is not `OT-xxx.name`, whose object type is not on the path or that the type does not have; a filter without `property` and `condition`; `answerable: false` without `reason` and `question_ref`. Warnings: a write in a function's CRUD (C, U, D) missing from the effects of its action types; a function that writes but has no action type; an effect the function's CRUD does not have; an object type that no answerable question's path reaches; an answerable question without `answer`.
@@ -440,6 +470,7 @@ Errors (exit 1):
 Warnings (printed, exit 0):
 
 - Forward references (see section 5).
+- Rules: a rule no invariant, branch, function or action type cites (from stage 4); a branch `state` on an entity the step does not read. Rule statements are checked for `aliases` and `avoid` words like other text.
 - Orphans: term referenced by nothing and appearing in no name or description; entity in no flow step; goal served by no flow; actor in no lane; object type for no entity (entity without object type at stage 7).
 - An `aliases` or `avoid` word in any name, description, action or summary, except where it occurs inside a preferred term (longest match wins).
 - Entity with no relationships; context with one entity; flow over 15 steps.

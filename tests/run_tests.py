@@ -200,6 +200,34 @@ MUTATIONS = [
         p for p in d["policies"] if p["id"] == "PL-01").update(when="DE-003"))),
     ("event consumers miss a policy", "ポリシー PL-02 の when がこのイベントなのに consumers にない", m_file("domain.yaml", lambda d: next(
         e for e in d["events"] if e["id"] == "DE-003").update(consumers=["BC-01"]))),
+    # business rules: one ID for the judgement that invariants, flow branches, functions and action types apply
+    ("flow path that breaks a rule", "BF-03-S03: 分岐「着手済み」（E-003 が 着手）から BF-03-S04 で 取消 に遷移する。"
+     "BR-001（着手済みの製造指図は取り消せない。）に反する", m_flow("BF-03-S05", lambda s: s.update(next=["BF-03-S04"]))),
+    ("flow path to a transition the entity lacks", "BF-03-S03: 分岐「未着手」（E-003 が 発行済）から BF-03-S04 で 取消 に遷移するが、"
+     "E-003 の transitions に 発行済→取消 がない", m_file("concepts.yaml", lambda d: d["entities"][2].update(
+         transitions=[t for t in d["entities"][2]["transitions"] if (t["from"], t["to"]) != ("発行済", "取消")]))),
+    ("state model allows what a rule forbids", "BR-001: 禁じている 着手→取消 が E-003 の transitions にある",
+     m_file("concepts.yaml", lambda d: d["entities"][2]["transitions"].append({"from": "着手", "to": "取消", "by": "F-009"}))),
+    ("rule forbids a state the entity lacks", "BR-001: forbids の「中止」が E-003 の states にない",
+     m_file("domain.yaml", lambda d: d["rules"][0]["forbids"][0].update(to="中止"))),
+    ("rule without statement", "BR-001: 必須項目 statement がない", m_file("domain.yaml", lambda d: d["rules"][0].pop("statement"))),
+    ("rule forbids without entity", "BR-001: forbids を書くなら entity", m_file("domain.yaml", lambda d: d["rules"][0].pop("entity"))),
+    ("unknown rule in function rules", "F-009: rules: BR-099 が存在しない",
+     m_file("functions.yaml", lambda d: next(f for f in d if f["id"] == "F-009").update(rules=["BR-099"]))),
+    ("unknown rule in action preconditions", "AT-005: preconditions: BR-099 が存在しない",
+     m_file("ontology.yaml", lambda d: next(a for a in d["action_types"] if a["id"] == "AT-005").update(preconditions=["BR-099"]))),
+    ("unknown rule in an invariant", "AG-01: invariants.rule: BR-099 が存在しない",
+     m_file("domain.yaml", lambda d: d["aggregates"][0]["invariants"][-1].update(rule="BR-099"))),
+    ("unknown rule on a branch", "BF-03-S03: next.rule: BR-099 が存在しない", m_flow("BF-03-S03", lambda s: s["next"][1].update(rule="BR-099"))),
+    ("branch state not in the entity's states", "BF-03-S03: 分岐「未着手」の state.in「着工前」が E-003 の states にない",
+     m_flow("BF-03-S03", lambda s: s["next"][0]["state"].update({"in": ["着工前"]}))),
+    ("step transition to a state the entity lacks", "BF-03-S04: transition.to「中止」が E-003 の states にない",
+     m_flow("BF-03-S04", lambda s: s["transition"].update(to="中止"))),
+    ("step transition of an entity it does not write", "BF-03-S04: transition の E-003 が writes にない", m_flow("BF-03-S04", lambda s: s.pop("writes"))),
+    ("branch state on an entity the step does not read (warning)", "BF-03-S03: 分岐が E-003 の状態で分かれるのに、この手順の reads に E-003 がない",
+     m_flow("BF-03-S03", lambda s: s.pop("reads"))),
+    ("rule nothing applies (warning)", "BR-002: どこにも適用されていないルール", m_file("domain.yaml", lambda d: d["rules"].append(
+        {"id": "BR-002", "statement": "承認前の製造指図は現場に出さない。", "basis": "grounded", "refs": ["EV-001-0009"], "status": "draft"}))),
 ]
 
 EVIL = '品目"A"#1;[x]{y}<b>%%-->:'
@@ -742,6 +770,26 @@ def state_checks(tmp, base):
     report("event table lists the policies derived from when once", code == 0 and row is not None and row.group(0).count('href="#PL-01"') == 1, out)
 
 
+def rule_checks(tmp, base):
+    """A business rule has one card, listing where it applies; the places that apply it link to it with its statement."""
+    w = tmp / "rules"
+    shutil.copytree(base, w, ignore=shutil.ignore_patterns("site", "site-share"))
+    code, out = run(BUILD, w, "--date", "2026-01-01")
+    page = lambda name: (w / "site" / name).read_text(encoding="utf-8") if code == 0 else ""
+    dom, fns, flows = page("domain-model.html"), page("functions.html"), page("flows.html")
+    card = re.search(r'<article class="card rule" id="BR-001".*?</article>', dom, re.S)
+    card = card.group(0) if card else ""
+    report("a business rule has a card on domain-model.html with its statement and every place that applies it",
+           code == 0 and "<h3>着手済みの製造指図は取り消せない。</h3>" in card
+           and all(f'data-id="{i}"' in card for i in ("AG-01", "AT-005", "BF-03-S03", "F-009")), out + card)
+    f009 = re.search(r'<article class="card fn" id="F-009".*?</article>', fns, re.S)
+    f009 = f009.group(0) if f009 else ""
+    report("a function's rule links to the rule card and shows its statement",
+           'href="domain-model.html#BR-001"' in f009 and "は取り消せない。</span>" in f009, f009)
+    report("a flow step shows its branch states, the rule and the state it sets",
+           flows.count('href="domain-model.html#BR-001"') >= 1 and "を<b>取消</b>にする" in flows and "が<b>着手</b>" in flows, out)
+
+
 def build_checks(tmp, base):
     code, out = run(BUILD, base, "--date", "2026-01-01")
     report("build exits 0 (validation and link check clean)", code == 0, out)
@@ -985,6 +1033,7 @@ def main():
 
         loading_checks(tmp, base)
         baseline_checks(tmp, base)
+        rule_checks(tmp, base)
         build_checks(tmp, base)
         state_checks(tmp, base)
 

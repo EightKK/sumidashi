@@ -70,5 +70,5 @@ action_types:
   - {id: AT-002, name: 現品票を発行する, api_name: issueMaterialTag, function: F-004, effects: [{create: OT-004}], basis: proposed, rationale: ロット採番を現品票の発行と同時に行うため。, status: draft}
   - {id: AT-003, name: 在庫を引き当てる, api_name: allocateInventory, function: F-002, actors: [AC-01], parameters: [品目, 引当数量], effects: [{modify: OT-005}], basis: inferred, refs: [EV-001-0005], status: draft}
   - {id: AT-004, name: 製造指図を承認する, api_name: approveWorkOrder, function: F-007, actors: [AC-03], parameters: [指図番号, 承認可否], preconditions: [製造指図が承認待ちである], effects: [{modify: OT-003}, {raise: DE-002}], basis: grounded, refs: [EV-001-0009], status: draft}
-  - {id: AT-005, name: 製造指図を取り消す, api_name: cancelWorkOrder, function: F-009, actors: [AC-01], parameters: [指図番号], preconditions: [製造指図が未着手である], effects: [{modify: OT-003}], basis: grounded, refs: [EV-001-0010], status: draft}
+  - {id: AT-005, name: 製造指図を取り消す, api_name: cancelWorkOrder, function: F-009, actors: [AC-01], parameters: [指図番号], preconditions: [BR-001], effects: [{modify: OT-003}], basis: grounded, refs: [EV-001-0010], status: draft}
   - {id: AT-006, name: 品目を保守する, api_name: maintainItem, function: F-006, actors: [AC-01], parameters: [品目コード, 品目名], effects: [{create: OT-001}, {modify: OT-001}, {delete: OT-001}], basis: grounded, refs: [EV-USER-0002], status: draft}

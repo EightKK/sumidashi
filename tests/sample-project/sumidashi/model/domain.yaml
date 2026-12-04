@@ -14,6 +14,7 @@ aggregates:
       - {statement: 指図数量は1以上である。, refs: [EV-001-0008]}
       - {statement: 承認前の製造指図は現場に出さない。, refs: [EV-001-0009]}
       - {statement: 取消後の製造指図は着手できない。, refs: [EV-002-0006]}
+      - {rule: BR-001}
     review: required
     basis: grounded
     refs: [EV-001-0008, EV-002-0006, EV-001-0009]
@@ -35,3 +36,13 @@ events:
 policies:
   - {id: PL-01, name: 現品票の自動発行, when: DE-002, then: 製造指図が承認されたら現品票を発行する, action: F-004, context: BC-02, basis: proposed, rationale: 現品票の発行漏れをなくすため。, status: draft}
   - {id: PL-02, name: 取消対象の抽出, when: DE-003, then: 受注が取り消されたら関連する製造指図を抽出する, action: F-008, context: BC-01, basis: grounded, refs: [EV-001-0010], status: draft}
+rules:
+  - id: BR-001
+    statement: 着手済みの製造指図は取り消せない。
+    entity: E-003
+    forbids:
+      - {from: [着手, 完了], to: 取消}
+    context: BC-01
+    basis: inferred
+    refs: [EV-001-0010]
+    status: draft
