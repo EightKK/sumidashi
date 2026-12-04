@@ -35,6 +35,12 @@ Claude works up to what you ask for: a request for the conceptual data model sto
 
 When materials change after a review, the intake check names the files that changed since they were read, and the validator lists the evidence added or corrected and the design items that cite it. Each approved item is compared with what was approved, so a corrected source or a later edit of the item (a wording fix included) flags it, with what changed, until the user approves it again.
 
+For DDL and Excel files, `sumidashi-intake` ships `extract.py`, a standard-library script that writes `sources/derived/<S-ID>/extract.yaml` (tables, columns, keys, sheets, headers and cell ranges, each with a locator evidence can cite, plus the ranges it did not read) and one TSV per sheet. When such a file changes, rerunning it shows which parts changed and which evidence records to read again.
+
+Business rules (`BR-###`) are written once and cited by aggregate invariants, flow branches, functions and action types. Flow branches and steps can state the entity state they test and set, and the validator follows each branch to the state changes after it and names the rule a path breaks (for example, a started work order reaching the step that cancels it).
+
+Competency questions double as acceptance tests: give a question a point in time, a grouping unit, filter values and cases with the data they assume, and the validator computes the simple ones against the expected answer and names the questions the model cannot answer, with the values it lacks.
+
 ## The HTML documents
 
 The output is a folder of static HTML files, `sumidashi/site/`, written into your project. The skills do not deploy or host anything: to share the documents, hand over the folder, or put it on a web server or file share of your choice. The pages use no external library and no network access, so they work opened straight from the file system as well as from a server. Pages: system overview, views per actor, what changes, glossary, conceptual data model, domain model, ontology, to-be flows, functions, traceability, open questions and sources. Search covers terms, IDs and descriptions; every ID links to its definition and shows a card on hover.

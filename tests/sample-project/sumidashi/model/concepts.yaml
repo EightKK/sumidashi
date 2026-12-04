@@ -71,11 +71,17 @@ entities:
     name: 在庫
     term: T-007
     kind: resource
-    description: 品目ごとに保有している数量。
+    description: 品目ごとに保有している数量。所有者・保管場所・単位・品質区分・引当状態で分けて、増減のたびに計上する。ある時点の数量は、その時点までの計上を合計して求める。
     attributes:
-      - {name: 在庫数量, description: 倉庫にある数量。}
-      - {name: 引当済数量, description: 受注のために確保済みの数量。}
-    basis: grounded
+      - {name: 所有者, description: 在庫を所有する会社。預かり品なら預け主。, example: 自社}
+      - {name: 保管場所, description: 在庫を置いている倉庫。, example: 第1倉庫}
+      - {name: 単位, description: 数量を数える単位。, example: 個}
+      - {name: 品質区分, description: 出荷に使えるかどうかの区分。品質保留と不良は引き当てない。, values: [良品, 品質保留, 不良]}
+      - {name: 引当状態, description: 受注に引き当て済みかどうか。, values: [未引当, 引当済]}
+      - {name: 数量, description: 計上した増減の数量。増えたら正、減ったら負で書く。}
+      - {name: 計上日時, description: 増減を計上した日時。}
+    basis: proposed
+    rationale: 品質保留と引当済みを除いた数量を、時点を指定して求められるようにするため。
     refs: [EV-002-0005]
     status: draft
 relationships:
@@ -83,4 +89,4 @@ relationships:
   - {id: R-002, from: E-003, to: E-001, verb: 対象とする, cardinality: "N:1", optional: {from: false, to: true}, basis: grounded, refs: [EV-002-0003], status: draft}
   - {id: R-003, from: E-003, to: E-002, verb: もとにする, cardinality: "N:1", optional: {from: true, to: true}, basis: grounded, refs: [EV-002-0003, EV-003-0002], status: draft}
   - {id: R-004, from: E-004, to: E-003, verb: 製造元とする, cardinality: "N:1", optional: {from: false, to: true}, basis: grounded, refs: [EV-002-0004, EV-USER-0001], status: draft}
-  - {id: R-005, from: E-005, to: E-001, verb: 数える, cardinality: "1:1", optional: {from: false, to: true}, basis: grounded, refs: [EV-002-0005], status: draft}
+  - {id: R-005, from: E-005, to: E-001, verb: 数える, cardinality: "N:1", optional: {from: false, to: true}, basis: proposed, rationale: 一つの品目の在庫を所有者や保管場所、品質区分ごとに分けて計上するため。, refs: [EV-002-0005], status: draft}

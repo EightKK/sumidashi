@@ -154,6 +154,12 @@ A lightweight, property-graph ontology in the manner of object, link and action 
 
 Write `cq.yaml` before finalizing: 10-30 questions real users would ask of the data, taken from goals, pains, screens and reports in evidence. For each, write the `path` of object and link types that answers it, and an `answer`: the properties that hold the answer (`OT-xxx.プロパティ名`), the `filters` that narrow it (`{property, condition}`) and, where it helps the reviewer, the `expected` answer. A connected path only proves the objects can be reached; the answer properties prove the value itself is in the model (a question about 在庫数量 needs the property, not just the object type). A question with no path, or whose answer has no property to come from, is a hole in the model: fix the model, or set `answerable: false` with the `reason` and a `question_ref` to a new entry in `questions.yaml`. Unanswerable questions are valuable output, not failures to hide.
 
+Some questions decide whether the design is acceptable: quantities and amounts, above all as of a point in time (引当可能な数量, 期末の残高), and lists that a business rule narrows (取り消す製造指図). Structure those fully and give them `cases`:
+
+- In `answer`, say how the values combine (`aggregate`: `count`, `sum`, ...), the date or datetime property that dates the facts when the question is asked as of a time (`at`), the unit the answer is given per (`group_by`, e.g. 品目・所有者・保管場所・単位), and the `values` each filter keeps (良品, 未引当).
+- Each case names a situation, the time it is asked at, the objects that exist (`given`) and the answer they must give (`expected`). Take the situations from the evidence or the user, and include the ones that make a naive model wrong: stock on quality hold, quantities already allocated, a movement after the time asked.
+- The validator computes the answer from the objects when the question stays on one object type and every filter lists its values, and reports a mismatch as an error. A case it cannot compute is shown as 手で確かめる, with the reason: walk through it with the user at the gate. When a case needs a value the model lacks (品質区分, the history of allocations), the validator names the question and the missing properties; that is the design's gap to close, usually by recording dated events instead of a single current quantity.
+
 Then read the cross-checks the validator prints, because each points at a different layer:
 
 - A question with no path: the conceptual data model (or domain model) lacks something.

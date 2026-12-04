@@ -52,11 +52,18 @@ object_types:
     name: 在庫
     api_name: Inventory
     entity: E-005
-    title_property: 在庫数量
+    title_property: 数量
     properties:
-      - {name: 在庫数量, api_name: onHandQty, type: number, attribute: 在庫数量}
-      - {name: 引当済数量, api_name: allocatedQty, type: number, attribute: 引当済数量}
-    basis: grounded
+      - {name: 品目, api_name: item, type: reference, target: OT-001}
+      - {name: 所有者, api_name: owner, type: string, attribute: 所有者}
+      - {name: 保管場所, api_name: location, type: string, attribute: 保管場所}
+      - {name: 単位, api_name: unit, type: string, attribute: 単位}
+      - {name: 品質区分, api_name: qualityStatus, type: enum, values: [良品, 品質保留, 不良], attribute: 品質区分}
+      - {name: 引当状態, api_name: allocationStatus, type: enum, values: [未引当, 引当済], attribute: 引当状態}
+      - {name: 数量, api_name: quantity, type: number, attribute: 数量}
+      - {name: 計上日時, api_name: postedAt, type: datetime, attribute: 計上日時}
+    basis: proposed
+    rationale: 品質保留と引当済みを除いた数量を、時点を指定して求められるようにするため。
     refs: [EV-002-0005]
     status: draft
 link_types:
@@ -64,11 +71,11 @@ link_types:
   - {id: LT-002, name: 対象とする, inverse_name: 指図される, from: OT-003, to: OT-001, cardinality: "N:1", relationship: R-002, basis: grounded, refs: [EV-002-0003], status: draft}
   - {id: LT-003, name: もとにする, inverse_name: 指図のもとになる, from: OT-003, to: OT-002, cardinality: "N:1", relationship: R-003, basis: grounded, refs: [EV-002-0003], status: draft}
   - {id: LT-004, name: 製造元とする, inverse_name: 製造する, from: OT-004, to: OT-003, cardinality: "N:1", relationship: R-004, basis: grounded, refs: [EV-002-0004], status: draft}
-  - {id: LT-005, name: 数える, inverse_name: 数えられる, from: OT-005, to: OT-001, cardinality: "1:1", relationship: R-005, basis: grounded, refs: [EV-002-0005], status: draft}
+  - {id: LT-005, name: 数える, inverse_name: 数えられる, from: OT-005, to: OT-001, cardinality: "N:1", relationship: R-005, basis: proposed, rationale: 一つの品目の在庫を所有者や保管場所、品質区分ごとに分けて計上するため。, refs: [EV-002-0005], status: draft}
 action_types:
   - {id: AT-001, name: 製造指図を発行する, api_name: issueWorkOrder, function: F-003, actors: [AC-01], parameters: [品目, 指図数量, 納期], preconditions: [所要量が計算済みである], effects: [{create: OT-003}, {raise: DE-002}], basis: grounded, refs: [EV-001-0005], status: draft}
   - {id: AT-002, name: 現品票を発行する, api_name: issueMaterialTag, function: F-004, effects: [{create: OT-004}], basis: proposed, rationale: ロット採番を現品票の発行と同時に行うため。, status: draft}
-  - {id: AT-003, name: 在庫を引き当てる, api_name: allocateInventory, function: F-002, actors: [AC-01], parameters: [品目, 引当数量], effects: [{modify: OT-005}], basis: inferred, refs: [EV-001-0005], status: draft}
+  - {id: AT-003, name: 在庫を引き当てる, api_name: allocateInventory, function: F-002, actors: [AC-01], parameters: [品目, 引当数量], effects: [{create: OT-005}], basis: inferred, refs: [EV-001-0005], status: draft}
   - {id: AT-004, name: 製造指図を承認する, api_name: approveWorkOrder, function: F-007, actors: [AC-03], parameters: [指図番号, 承認可否], preconditions: [製造指図が承認待ちである], effects: [{modify: OT-003}, {raise: DE-002}], basis: grounded, refs: [EV-001-0009], status: draft}
   - {id: AT-005, name: 製造指図を取り消す, api_name: cancelWorkOrder, function: F-009, actors: [AC-01], parameters: [指図番号], preconditions: [BR-001], effects: [{modify: OT-003}], basis: grounded, refs: [EV-001-0010], status: draft}
   - {id: AT-006, name: 品目を保守する, api_name: maintainItem, function: F-006, actors: [AC-01], parameters: [品目コード, 品目名], effects: [{create: OT-001}, {modify: OT-001}, {delete: OT-001}], basis: grounded, refs: [EV-USER-0002], status: draft}

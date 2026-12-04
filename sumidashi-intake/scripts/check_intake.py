@@ -21,7 +21,7 @@ try:
 except ImportError:  # pragma: no cover
     sys.exit("PyYAML is required: pip install pyyaml")
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 SRC_RE = re.compile(r"^S-(\d{3,}|USER)$")
 EV_RE = re.compile(r"^EV-(\d{3,}|USER)-\d{4,}$")
 # validate.py (sumidashi-modeling) checks sources and evidence against the same sets: keep them identical.

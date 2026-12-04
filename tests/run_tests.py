@@ -156,7 +156,7 @@ MUTATIONS = [
     ("effect beyond the function's CRUD (warning)", "CRUD にない", m_file("ontology.yaml", lambda d: d["action_types"][0]["effects"].append({"modify": "OT-001"}))),
     ("writing function without action type (warning)", "アクション型がない",
      m_file("ontology.yaml", lambda d: d.update(action_types=[a for a in d["action_types"] if a["function"] != "F-006"]))),
-    ("entity no function creates (warning)", "しないエンティティ 3 件", m_file("functions.yaml", lambda d: next(f for f in d if f["id"] == "F-006").update(entities={"E-001": "RU"}))),
+    ("entity no function creates (warning)", "しないエンティティ 2 件: E-001 品目、E-002 受注", m_file("functions.yaml", lambda d: next(f for f in d if f["id"] == "F-006").update(entities={"E-001": "RU"}))),
     ("object type no question reaches (warning)", "どの質問の経路にも出てこない",
      m_file("cq.yaml", lambda d: [q.update(answerable=False, path=[], reason="x", question_ref="Q-002") for q in d if "OT-001" in (q.get("path") or [])])),
     # evidence and refs
@@ -182,6 +182,28 @@ MUTATIONS = [
     ("CQ answer property unknown", "OT-003 にプロパティ「在庫」がない", m_file("cq.yaml", lambda d: d[0]["answer"].update(properties=["OT-003.在庫"]))),
     ("CQ filter without condition", "{property, condition}", m_file("cq.yaml", lambda d: d[0]["answer"]["filters"][0].pop("condition"))),
     ("CQ without answer (warning)", "answer.properties）がない質問 1 件: CQ-001", m_file("cq.yaml", lambda d: d[0].pop("answer"))),
+    # competency questions as acceptance tests: CQ-012 sums the stock that can be allocated as of a time
+    ("CQ on values the model lacks is unanswerable, one line per question", "CQ-012 に答えられない: OT-005 にプロパティ「品質区分」「引当状態」がない",
+     m_file("ontology.yaml", lambda d: next(o for o in d["object_types"] if o["id"] == "OT-005").update(properties=[
+         p for p in next(o for o in d["object_types"] if o["id"] == "OT-005")["properties"] if p["name"] not in ("品質区分", "引当状態")]))),
+    ("CQ case with a property the model lacks", "CQ-012 に答えられない: OT-005 にプロパティ「ロット番号」がない",
+     m_file("cq.yaml", lambda d: next(q for q in d if q["id"] == "CQ-012")["cases"][0]["given"][0]["values"].update(ロット番号="L-1"))),
+    ("CQ case expecting another answer", "期待値 100、与えたデータからは 80",
+     m_file("cq.yaml", lambda d: next(q for q in d if q["id"] == "CQ-012")["cases"][0].update(expected=100))),
+    ("CQ case asked before the allocation", "期待値 80、与えたデータからは 100",
+     m_file("cq.yaml", lambda d: next(q for q in d if q["id"] == "CQ-012")["cases"][0].update(at="2026-03-31T12:00"))),
+    ("CQ filter value outside the enum", "answer.filters「OT-005.品質区分」.values: 「合格品」は「品質区分」の values（良品 | 品質保留 | 不良）にない",
+     m_file("cq.yaml", lambda d: next(q for q in d if q["id"] == "CQ-012")["answer"]["filters"][0].update(values=["合格品"]))),
+    ("CQ at on a property that is no date", "answer.at: 「OT-005.数量」は date か datetime のプロパティにする（いまは number）",
+     m_file("cq.yaml", lambda d: next(q for q in d if q["id"] == "CQ-012")["answer"].update(at="OT-005.数量"))),
+    ("CQ sum of a property that is no number", "sum のときは answer.properties に number のプロパティを1つだけ書く（「OT-005.品質区分」は enum）",
+     m_file("cq.yaml", lambda d: next(q for q in d if q["id"] == "CQ-012")["answer"].update(properties=["OT-005.品質区分"]))),
+    ("CQ case without at when the answer has one", "answer.at があるので at（どの時点で問うか）を書く",
+     m_file("cq.yaml", lambda d: next(q for q in d if q["id"] == "CQ-012")["cases"][0].pop("at"))),
+    ("CQ case value of the wrong type", "given の 2 件目（OT-005）の「数量」: 「40個」は数値で書く",
+     m_file("cq.yaml", lambda d: next(q for q in d if q["id"] == "CQ-012")["cases"][0]["given"][1]["values"].update(数量="40個"))),
+    ("CQ case leaves out a condition's property (warning)", "条件に使うプロパティを書いていないオブジェクトがある（その条件を確かめられない）: 2 件目に「品質区分」",
+     m_file("cq.yaml", lambda d: next(q for q in d if q["id"] == "CQ-012")["cases"][0]["given"][1]["values"].pop("品質区分"))),
     # questions: what depends on them
     ("question affects an unknown item", "F-999 が存在しない", m_file("questions.yaml", lambda d: d[3].update(affects=["F-999"]))),
     ("answer not worked into an affected item (warning)", "回答 EV-USER-0001 を引いていない affects の項目 1 件: F-001",
@@ -790,6 +812,28 @@ def rule_checks(tmp, base):
            flows.count('href="domain-model.html#BR-001"') >= 1 and "を<b>取消</b>にする" in flows and "が<b>着手</b>" in flows, out)
 
 
+def cq_checks(tmp, base):
+    """Competency question cases: the validator computes them and the ontology page shows each one with its result."""
+    w = tmp / "cq"
+    shutil.copytree(base, w, ignore=shutil.ignore_patterns("site"))
+    code, out = run(BUILD, w, "--date", "2026-01-01")
+    cases = ld(w / "model" / "_report.yaml").get("cq_cases") or {}
+    c12, c11 = (cases.get("CQ-012") or [{}])[0], (cases.get("CQ-011") or [{}])[0]
+    report("CQ case: the validator computes 80 from the sample's stock records and records it",
+           code == 0 and c12.get("result") == "pass" and c12.get("computed") == 80, out + str(cases))
+    onto = (w / "site" / "ontology.html").read_text(encoding="utf-8") if code == 0 else ""
+
+    def item(cid):
+        m = re.search(rf'<li class="cq" id="{cid}".*?</li>', onto, re.S)
+        return m.group(0) if m else ""
+    li12, li11 = item("CQ-012"), item("CQ-011")
+    report("ontology page shows the case as a table, the aggregate, the unit and 合格",
+           'class="cq-given"' in li12 and "2026-03-31T10:00" in li12 and "cq-pass" in li12 and "合格" in li12
+           and "合計を求める" in li12 and "<b>品目</b>・<b>所有者</b>・<b>保管場所</b>・<b>単位</b>ごとに答える" in li12, li12[:2000])
+    report("a case the validator does not compute is shown as 手で確かめる with the reason",
+           c11.get("result") == "not_evaluated" and "手で確かめる" in li11 and "リンクをたどる計算はしない" in li11, li11[:2000])
+
+
 def build_checks(tmp, base):
     code, out = run(BUILD, base, "--date", "2026-01-01")
     report("build exits 0 (validation and link check clean)", code == 0, out)
@@ -1036,6 +1080,7 @@ def main():
         rule_checks(tmp, base)
         build_checks(tmp, base)
         state_checks(tmp, base)
+        cq_checks(tmp, base)
 
         # ---- diagrams: drawn at build time as SVG; every one must be well-formed ----
         stress = tmp / "stress"

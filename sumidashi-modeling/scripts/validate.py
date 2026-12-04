@@ -27,7 +27,7 @@ try:
 except ImportError:  # pragma: no cover
     sys.exit("PyYAML is required: pip install pyyaml")
 
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 
 ID_PATTERNS = [
     ("STEP", r"^BF-\d{2,}-S\d{2,}$"),
@@ -121,8 +121,11 @@ SHAPES = {
                                                          "attribute": "str", "target": "str", "from_states": "bool"}])],
                       "link_types": [dict(ITEM, cardinality="str", relationship="str", **{"from": "str", "to": "str"})],
                       "action_types": [dict(ITEM, api_name="str", function="str", actors="strs", effects="effects")]},
+    # filter values, case at and expected may be numbers or dates: check_cq checks them against the property types
     "cq.yaml": [dict(ITEM, goals="strs", path="strs", question_ref="str",
-                     answer={"properties": "strs", "filters": [{"property": "str"}]})],
+                     answer={"properties": "strs", "aggregate": "str", "at": "str", "group_by": "strs",
+                             "filters": [{"property": "str"}]},
+                     cases=[{"name": "str", "given": [{"type": "str", "values": {}}]}])],
     "profile.yaml": {"system_name": "str", "depth": "str", "style": "str", "source_root": "str"},
     "narrative.yaml": {"pages": {p: "str" for p in NARRATIVE_PAGES}},
 }
@@ -1405,15 +1408,21 @@ class Validator:
                     if k in jp and (k, v) not in allowed:
                         self.warn(label, a.get("id"), f"effects の{jp[k]} {v} が機能 {a.get('function')} の CRUD にない")
 
+    # answer.aggregate: how the answer properties are combined; the last four need one number property
+    CQ_AGG = ("list", "count", "sum", "min", "max", "avg")
+    CQ_NUMERIC = ("sum", "min", "max", "avg")
+    CQ_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+    CQ_DATETIME = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})?$")
+
     def check_cq(self):
+        self.cq_cases = {}   # CQ id -> the result of each of its cases, for _report.yaml
         d = self.data.get("cq.yaml")
         if d is None:
             return
         label = "model/cq.yaml"
         onto = self.data.get("ontology.yaml") or {}
         lts = {lt.get("id"): lt for lt in as_list(onto.get("link_types") if isinstance(onto, dict) else [])}
-        props = {o.get("id"): {n for p in as_list(o.get("properties")) if isinstance(p, dict) for n in (p.get("name"), p.get("api_name")) if n}
-                 for o in as_list(onto.get("object_types") if isinstance(onto, dict) else [])}
+        ots = {o.get("id"): o for o in as_list(onto.get("object_types") if isinstance(onto, dict) else []) if isinstance(o, dict)}
         items = as_list(d)
         if not 10 <= len(items) <= 30:
             self.warn(label, None, f"コンピテンシー質問が {len(items)} 件（目安は 10〜30 件）")
@@ -1445,41 +1454,320 @@ class Validator:
                     self.err(label, iid, f"path がつながっていない: {path[i-1]} - {path[i]} - {path[i+1]}")
             if q.get("answer") is None:
                 no_answer.append(iid)
+                if q.get("cases"):
+                    self.err(label, iid, "cases は answer と一緒に書く（例の答えは answer の求め方で出す）")
             else:
-                self.check_cq_answer(label, iid, q["answer"], set(path[0::2]), props)
+                self.check_cq_answer(label, iid, q, set(path[0::2]), ots)
         if no_answer:
             self.warn(label, None, f"答えに使うプロパティ（answer.properties）がない質問 {len(no_answer)} 件: {', '.join(map(str, no_answer))}"
                                    "（経路がつながるだけでなく、答えの値をモデルから取れるかを確かめるために書く）")
         used = {v for q in items if q.get("answerable") for i, v in enumerate(as_list(q.get("path"))) if i % 2 == 0}
-        ots = [o for o in as_list(onto.get("object_types") if isinstance(onto, dict) else []) if o.get("status") != "retired"]
-        unseen = [f'{o.get("id")} {o.get("name")}' for o in ots if o.get("id") not in used]
-        if ots and unseen:
+        live = [o for o in ots.values() if o.get("status") != "retired"]
+        unseen = [f'{o.get("id")} {o.get("name")}' for o in live if o.get("id") not in used]
+        if live and unseen:
             self.warn(label, None, f"どの質問の経路にも出てこないオブジェクト型 {len(unseen)} 件: {'、'.join(unseen)}"
                                    "（問うべき質問が抜けていないか、要らない型でないかを確かめる）")
 
-    def check_cq_answer(self, label, iid, ans, on_path, props):
-        """answer: the properties that hold the answer, the filters that narrow it, what a right answer looks like."""
+    def check_cq_answer(self, label, iid, q, on_path, ots):
+        """answer: the properties that hold the answer, how they are combined (aggregate), as of when (at), per what
+        (group_by) and narrowed how (filters); cases: examples of objects and the answer expected from them. Every
+        property the question uses must be in the model, so a missing one makes the question unanswerable."""
+        ans = q["answer"]
+        missing = {}   # object type -> names the question uses that the type does not have
+        cases = [c for c in as_list(q.get("cases")) if isinstance(c, dict)]
+        # An unquoted 2026-04-01 is a date object to YAML: keep the ISO text instead, so that everything after the
+        # validator (the baseline, build.py, which turns items into JSON) sees text as it was written.
+        for f in as_list(ans.get("filters")):
+            if isinstance(f.get("values"), list):
+                f["values"] = [self.cq_plain(v) for v in f["values"]]
+        for c in cases:
+            for k in ("at", "expected"):
+                if k in c:
+                    c[k] = self.cq_plain(c[k])
+            for g in as_list(c.get("given")):
+                if isinstance(g.get("values"), dict):
+                    g["values"] = {k: self.cq_plain(v) for k, v in g["values"].items()}
+
         def prop(where, ref):
-            m = re.match(r"^(OT-\d{3,})\.(.+)$", ref or "")
+            """The property an OT-xxx.<name or api_name> reference names, or None (reported)."""
+            m = re.match(r"^(OT-\d{3,})\.(.+)$", ref) if isinstance(ref, str) else None
             if not m:
                 self.err(label, iid, f"{where}: 「{ref}」は OT-xxx.プロパティ名 の形で書く")
             elif m.group(1) not in on_path:
                 self.err(label, iid, f"{where}: {m.group(1)} が path にない（答えは経路上のオブジェクト型から取る）")
-            elif m.group(2) not in props.get(m.group(1), set()):
-                self.err(label, iid, f"{where}: {m.group(1)} にプロパティ「{m.group(2)}」がない")
+            else:
+                p = self.cq_property(ots.get(m.group(1)), m.group(2))
+                if p is None and m.group(2) not in missing.setdefault(m.group(1), []):
+                    missing[m.group(1)].append(m.group(2))
+                return p
+            return None
 
         if not ans.get("properties"):
             self.err(label, iid, "answer.properties がない（答えになるプロパティを OT-xxx.プロパティ名 で書く）")
         self.refs_list(label, iid, "answer.properties", ans.get("properties"))
-        for p in as_list(ans.get("properties")):
-            prop("answer.properties", p)
+        answer = [(r, prop("answer.properties", r)) for r in as_list(ans.get("properties"))]
+        agg = ans.get("aggregate") or "list"
+        if agg not in self.CQ_AGG:
+            self.err(label, iid, f"answer.aggregate: 「{agg}」は {' | '.join(self.CQ_AGG)} のいずれでもない")
+        elif agg in self.CQ_NUMERIC:
+            bad = [f"「{r}」は {p.get('type')}" for r, p in answer if p is not None and p.get("type") != "number"]
+            if len(answer) != 1 or bad:
+                self.err(label, iid, f"answer.aggregate が {agg} のときは answer.properties に number のプロパティを1つだけ書く"
+                                     + (f"（{'、'.join(bad)}）" if bad else ""))
+        if ans.get("at") is not None:
+            p = prop("answer.at", ans["at"])
+            if p is not None and p.get("type") not in ("date", "datetime"):
+                self.err(label, iid, f"answer.at: 「{ans['at']}」は date か datetime のプロパティにする（いまは {p.get('type')}）")
+        self.refs_list(label, iid, "answer.group_by", ans.get("group_by"))
+        for g in as_list(ans.get("group_by")):
+            prop("answer.group_by", g)
         for f in as_list(ans.get("filters")):
             if not f.get("property") or not f.get("condition"):
                 self.err(label, iid, "answer.filters の各要素は {property, condition} で書く")
-            if f.get("property"):
-                prop("answer.filters", f["property"])
+            p = prop("answer.filters", f["property"]) if f.get("property") else None
+            if "values" in f:
+                where = f"answer.filters「{f.get('property')}」.values"
+                if not isinstance(f["values"], list) or not f["values"]:
+                    self.err(label, iid, f"{where}: プロパティがとる値をリストで書く")
+                elif p is not None:
+                    for v in f["values"]:
+                        problem = self.cq_value_problem(p, v)
+                        if problem:
+                            self.err(label, iid, f"{where}: {problem}")
             self.text(label, iid, "answer.filters.condition", f.get("condition"))
         self.text(label, iid, "answer.expected", ans.get("expected"))
+
+        for n, c in enumerate(cases, 1):
+            tag = f"ケース「{short(c['name'])}」" if c.get("name") else f"ケース {n}"
+            if not c.get("name"):
+                self.err(label, iid, f"{tag}: 必須項目 name がない")
+            self.text(label, iid, "cases.name", c.get("name"))
+            if ans.get("at") is not None:
+                if c.get("at") is None:
+                    self.err(label, iid, f"{tag}: answer.at があるので at（どの時点で問うか）を書く")
+                elif self.cq_when(c["at"], "any") is None:
+                    self.err(label, iid, f"{tag}: at「{c['at']}」は日付（YYYY-MM-DD）か日時（YYYY-MM-DDTHH:MM）で書く")
+            elif c.get("at") is not None:
+                self.warn(label, iid, f"{tag}: answer.at がないので at は使われない")
+            for k, g in enumerate(as_list(c.get("given")), 1):
+                gt = g.get("type")
+                if not gt:
+                    self.err(label, iid, f"{tag}: given の {k} 件目に type がない")
+                    continue
+                if gt not in on_path:
+                    self.err(label, iid, f"{tag}: given の {k} 件目の {gt} が path にない")
+                    continue
+                for key, v in (g.get("values") or {}).items():
+                    p = self.cq_property(ots.get(gt), key)
+                    if p is None:
+                        if key not in missing.setdefault(gt, []):
+                            missing[gt].append(key)
+                        continue
+                    problem = self.cq_value_problem(p, v)
+                    if problem:
+                        self.err(label, iid, f"{tag}: given の {k} 件目（{gt}）の「{key}」: {problem}")
+            exp = c.get("expected")
+            if exp is None:
+                self.err(label, iid, f"{tag}: 必須項目 expected がない")
+            elif agg in self.CQ_NUMERIC + ("count",) and (not isinstance(exp, (int, float)) or isinstance(exp, bool)):
+                self.err(label, iid, f"{tag}: expected「{short(exp)}」は数値で書く（aggregate が {agg}）")
+            elif agg == "list" and any(isinstance(x, (list, dict)) or x is None for x in as_list(exp)):
+                self.err(label, iid, f"{tag}: expected は答えの見出し（title_property）の値か、そのリストで書く")
+            self.cq_case_coverage(label, iid, tag, ans, c, ots)
+        if missing:
+            self.err(label, iid, f"{iid} に答えられない: " + "、".join(f"{ot} にプロパティ" + "".join(f"「{x}」" for x in names) + "がない"
+                                                                for ot, names in missing.items()))
+        if not cases:
+            return
+        results = []
+        broken = any(e.startswith(f"ERROR {label}: {iid}: ") for e in self.errors)   # its shape errors included
+        for n, c in enumerate(cases, 1):
+            computed, reason = (None, "質問か例にエラーがある") if broken else self.cq_evaluate(ans, c, ots)
+            r = {"name": c.get("name") or f"ケース {n}"}
+            if reason:
+                r.update(result="not_evaluated", reason=reason)
+            else:
+                r.update(result="pass" if self.cq_same(agg, c.get("expected"), computed) else "fail", computed=self.cq_plain(computed))
+            r["expected"] = self.cq_plain(c.get("expected"))
+            results.append(r)
+        for r in results:
+            if r["result"] == "fail":
+                got = r["computed"]
+                self.err(label, iid, f"ケース「{short(r['name'])}」: 期待値 {self.cq_show(r['expected'])}、"
+                                     f"与えたデータからは {self.cq_show(got) if got not in (None, []) else '該当なし'}")
+        self.cq_cases[iid] = results
+
+    def cq_case_coverage(self, label, iid, tag, ans, c, ots):
+        """Warn when a given object leaves out a property a condition uses: the case then does not test that condition."""
+        conds = [ans.get("at")] + as_list(ans.get("group_by")) + [f.get("property") for f in as_list(ans.get("filters"))]
+        lacking = []
+        for k, g in enumerate(as_list(c.get("given")), 1):
+            vals = g.get("values") or {}
+            names = []
+            for ref in conds:
+                m = re.match(r"^(OT-\d{3,})\.(.+)$", ref) if isinstance(ref, str) else None
+                p = self.cq_property(ots.get(m.group(1)), m.group(2)) if m and m.group(1) == g.get("type") else None
+                if p is not None and p.get("name") not in vals and p.get("api_name") not in vals and p.get("name") not in names:
+                    names.append(p.get("name"))
+            if names:
+                lacking.append(f"{k} 件目に" + "".join(f"「{x}」" for x in names))
+        if lacking:
+            self.warn(label, iid, f"{tag}: 条件に使うプロパティを書いていないオブジェクトがある（その条件を確かめられない）: {'、'.join(lacking)}")
+
+    @staticmethod
+    def cq_property(o, name):
+        """The property of object type o whose name or api_name is name."""
+        for p in as_list((o or {}).get("properties")):
+            if isinstance(p, dict) and name in (p.get("name"), p.get("api_name")):
+                return p
+        return None
+
+    @classmethod
+    def cq_when(cls, v, kind):
+        """v as a naive datetime when it is a date ("date"), a date and time ("datetime") or either ("any"); else None.
+        A date alone is its 0:00, and a time with an offset is converted to UTC. YAML reads an unquoted 2026-04-01 as a
+        date and 2026-04-01 09:00:00 as a datetime, but leaves 2026-04-01T09:00 as text. The text is matched first:
+        fromisoformat reads more forms in later Pythons, and in 3.9 not a trailing Z."""
+        import datetime as dt
+        out = None
+        if isinstance(v, dt.datetime):
+            out = v if kind != "date" else None
+        elif isinstance(v, dt.date):
+            out = dt.datetime(v.year, v.month, v.day) if kind != "datetime" else None
+        elif isinstance(v, str):
+            s = v.strip()
+            try:
+                if kind != "datetime" and cls.CQ_DATE.match(s):
+                    d = dt.date.fromisoformat(s)
+                    out = dt.datetime(d.year, d.month, d.day)
+                elif kind != "date" and cls.CQ_DATETIME.match(s):
+                    out = dt.datetime.fromisoformat(s[:-1] + "+00:00" if s.endswith("Z") else s)
+            except ValueError:
+                out = None
+        if out is not None and out.tzinfo is not None:
+            out = out.astimezone(dt.timezone.utc).replace(tzinfo=None)
+        return out
+
+    def cq_value_problem(self, p, v):
+        """Why v cannot be a value of property p (a filter value or a value in a case), or None."""
+        t = p.get("type")
+        if v is None:
+            return "値が空"
+        if isinstance(v, (list, dict)):
+            return f"「{short(v)}」は値を1つずつ書く"
+        if t == "number":
+            return None if isinstance(v, (int, float)) and not isinstance(v, bool) else f"「{short(v)}」は数値で書く"
+        if t == "boolean":
+            return None if isinstance(v, bool) else f"「{short(v)}」は true か false で書く"
+        if t == "date":
+            return None if self.cq_when(v, "date") else f"「{short(v)}」は日付（YYYY-MM-DD）で書く"
+        if t == "datetime":
+            return None if self.cq_when(v, "datetime") else f"「{short(v)}」は日時（YYYY-MM-DDTHH:MM）で書く"
+        if t == "enum":
+            vals = [str(x) for x in as_list(p.get("values"))]
+            return None if str(v) in vals else f"「{short(v)}」は「{p.get('name')}」の values（{' | '.join(vals)}）にない"
+        if isinstance(v, bool):   # yes/no/on/off unquoted are read as true/false
+            return f"「{v}」は文字列で書く（引用符で囲む）"
+        return None
+
+    def cq_norm(self, p, v):
+        """v in the form values of property p are compared in: datetime, number, bool or text; None when it has none."""
+        t = p.get("type")
+        if t in ("date", "datetime"):
+            return self.cq_when(v, t)
+        if t == "number":
+            return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+        if t == "boolean":
+            return v if isinstance(v, bool) else None
+        return None if v is None or isinstance(v, (list, dict)) else str(v)
+
+    def cq_evaluate(self, ans, case, ots):
+        """The answer a case's given objects produce: (value, None), or (None, why it is not computed). Kept small on
+        purpose: one object type, filters that list their values, and no walking of links."""
+        agg = ans.get("aggregate") or "list"
+        refs = as_list(ans.get("properties"))
+        types = sorted({r.split(".", 1)[0] for r in refs})
+        if len(types) != 1:
+            return None, "答えのプロパティが複数のオブジェクト型にまたがる"
+        ot = types[0]
+        o = ots.get(ot) or {}
+        parts = [("絞り込み", f.get("property")) for f in as_list(ans.get("filters"))]
+        parts += [("時点", ans.get("at"))] if ans.get("at") else []
+        parts += [("単位", g) for g in as_list(ans.get("group_by"))]
+        for kind, ref in parts:
+            if not str(ref).startswith(ot + "."):
+                return None, f"{kind}「{ref}」が {ot} のプロパティでない（リンクをたどる計算はしない）"
+        for f in as_list(ans.get("filters")):
+            if not f.get("values"):
+                return None, f"絞り込み「{f.get('property')}」に values がない（条件が文章だけ）"
+        for g in as_list(case.get("given")):
+            if g.get("type") != ot:
+                return None, f"{ot} 以外のオブジェクト（{g.get('type')}）がある（リンクをたどる計算はしない）"
+
+        def p_of(ref):
+            return self.cq_property(o, ref.split(".", 1)[1])
+
+        def val(g, p):
+            vals = g.get("values") or {}
+            key = p.get("name") if p.get("name") in vals else p.get("api_name")
+            return self.cq_norm(p, vals.get(key))
+
+        target = p_of(refs[0])
+        if agg == "list":
+            target = self.cq_property(o, o.get("title_property"))
+            if target is None or not any(p_of(r) is target for r in refs):
+                return None, f"一覧の答えに {ot} の見出し「{o.get('title_property')}」がない"
+        objs = list(as_list(case.get("given")))
+        if ans.get("at"):
+            when, at_p = self.cq_when(case.get("at"), "any"), p_of(ans["at"])
+            objs = [g for g in objs if val(g, at_p) is not None and val(g, at_p) <= when]
+        for f in as_list(ans.get("filters")):
+            fp = p_of(f["property"])
+            allowed = [self.cq_norm(fp, v) for v in f["values"]]
+            objs = [g for g in objs if val(g, fp) is not None and val(g, fp) in allowed]
+        keys = [p_of(r) for r in as_list(ans.get("group_by"))]
+        groups = []
+        for g in objs:
+            k = [val(g, p) for p in keys]
+            if k not in groups:
+                groups.append(k)
+        if len(groups) > 1:
+            return None, f"与えたデータが group_by で {len(groups)} 組に分かれる（1 組なら比べられる）"
+        if agg == "count":
+            return len(objs), None
+        got = [val(g, target) for g in objs]
+        if any(x is None for x in got):
+            return None, f"「{target.get('name')}」の値がないオブジェクトがある"
+        if agg == "list":
+            return got, None
+        if not got:
+            return (0, None) if agg == "sum" else (None, None)
+        return {"sum": sum(got), "min": min(got), "max": max(got), "avg": sum(got) / len(got)}[agg], None
+
+    def cq_same(self, agg, expected, computed):
+        """Whether a case's expected answer equals the computed one: numbers numerically, lists as sets of text."""
+        if agg == "list":
+            return sorted(str(self.cq_plain(x)) for x in as_list(expected)) == sorted(str(self.cq_plain(x)) for x in as_list(computed))
+        if computed is None or not isinstance(expected, (int, float)) or isinstance(expected, bool):
+            return False
+        return abs(expected - computed) <= 1e-9 * max(1.0, abs(expected), abs(computed))
+
+    @staticmethod
+    def cq_plain(v):
+        """A value as _report.yaml and the messages show it: whole numbers without .0, dates and times in ISO form."""
+        if isinstance(v, list):
+            return [Validator.cq_plain(x) for x in v]
+        if isinstance(v, float):
+            return int(v) if v.is_integer() else round(v, 10)
+        if hasattr(v, "hour"):
+            return v.isoformat(timespec="seconds" if v.second else "minutes")
+        if hasattr(v, "isoformat"):
+            return v.isoformat()
+        return v
+
+    @staticmethod
+    def cq_show(v):
+        return "、".join(str(x) for x in v) if isinstance(v, list) else str(v)
 
     def refs_list(self, label, owner, field, values):
         if values is not None and not isinstance(values, list):
@@ -1869,6 +2157,7 @@ class Validator:
             "basis": dict(basis),
             "status": dict(status),
             "unanswerable_cq": cq,
+            "cq_cases": getattr(self, "cq_cases", {}),   # per CQ: each case's result (pass | fail | not_evaluated)
             "aggregates_review_required": aggs,
             "evidence_changes": self.evidence_changes,
         }

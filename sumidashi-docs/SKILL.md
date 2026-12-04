@@ -20,7 +20,7 @@ Do what the request asks for, no more. Decide the mode before touching any file:
 ## Before starting (site and rebuild mode)
 
 1. Read `sumidashi/state.md` and `profile.yaml`.
-2. Copy `scripts/build.py`, `scripts/diagrams.py` and the whole `assets/` folder from this skill to `sumidashi/tools/` (overwrite older copies). The build imports `diagrams.py`, imports `validate.py` from the same folder (sumidashi-modeling puts it there; copy it from that skill if it is missing or older than 2.2.0), and looks for `assets/` next to itself.
+2. Copy `scripts/build.py`, `scripts/diagrams.py` and the whole `assets/` folder from this skill to `sumidashi/tools/` (overwrite older copies). The build imports `diagrams.py`, imports `validate.py` from the same folder (sumidashi-modeling puts it there; copy it from that skill if it is missing or older than 2.3.0), and looks for `assets/` next to itself.
 3. In site mode, run `python sumidashi/tools/validate.py sumidashi --stage N` (N = the last stage reached, from `state.md`) before the wording pass. If it reports errors, go back to sumidashi-modeling: wording a model that fails validation is wasted work. The build runs the same validation again and refuses to build on errors, because a site built from a broken model spreads broken links.
 
 ## A. Japanese quality pass
